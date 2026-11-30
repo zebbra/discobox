@@ -231,9 +231,9 @@ reconcile:                  # gaps selection and discover-missing limits
 #       interface_severity: warning
 #     physical_only: true   # skip virtual (SVI, tunnel, loopback), LAG, bridge and wireless interfaces
 
-# classify:                 # device platform and fabric role from Netdisco, on every sync
+# platforms:                # device platform from Netdisco fields, on every sync
 #   dry_run: true           # only log what would change (and return it in the sync result)
-#   platforms:              # first match wins; no match = platform left alone. Dotted Netdisco
+#   rules:                  # first match wins; no match = platform left alone. Dotted Netdisco
 #                           # device path: regex (fullmatch, case-insensitive)
 #     - name: aci
 #       match: {description: '(?s)Cisco NX-OS\(tm\) aci.*'}
@@ -250,12 +250,14 @@ reconcile:                  # gaps selection and discover-missing limits
 #       slug: cisco-ios-xe
 #     - match: {os: ios}
 #       slug: cisco-ios
-#   fabric:                 # Netdisco ACI plugin: custom_fields.topSystem_role / topSystem_dn
-#     enabled: false
-#     roles: {leaf: leaf, spine: spine, controller: fabric-controller}
-#     replace_roles: [switch, appliance, server]   # hand-set roles outside this list stay
-#     cf_pod: fabric_pod
-#     cf_node_id: fabric_node_id
+
+# fabric:                   # ACI: role + pod/node id from Netdisco's ACI plugin
+#   enabled: false          # (custom_fields.topSystem_role / topSystem_dn), on every sync
+#   dry_run: true
+#   roles: {leaf: leaf, spine: spine, controller: fabric-controller}
+#   replace_roles: [switch, appliance, server]   # hand-set roles outside this list stay
+#   cf_pod: fabric_pod
+#   cf_node_id: fabric_node_id
 
 auto_create:
   role: null                # NetBox device-role slug; null disables auto-create

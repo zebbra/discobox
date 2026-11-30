@@ -1,18 +1,18 @@
 from types import SimpleNamespace
 
 from config import parse_settings
-from discobox.classify import classify_device, fabric_node, platform_for
+from discobox.platform_fabric import apply_fabric, apply_platform, fabric_node, platform_for
 
 ACI_DESCR = ("Cisco NX-OS(tm) aci, Software (aci-n9000-dk9), Version 16.1(6g), RELEASE SOFTWARE\r\n"
              "Copyright (c) 2002-2025 by Cisco Systems, Inc.")
 NXOS_DESCR = "Cisco NX-OS(tm) Nexus9000 C93180YC-FX3, Software (NXOS 64-bit), Version 10.4(8)"
 
-RULES = parse_settings({"classify": {"platforms": [
+RULES = parse_settings({"platforms": {"rules": [
     {"name": "aci", "match": {"description": r"(?s)Cisco NX-OS\(tm\) aci.*"}, "slug": "cisco-aci"},
     {"name": "apic", "match": {"model": "ACIController"}, "slug": "cisco-aci"},
     {"match": {"os": "nx-os"}, "slug": "cisco-nxos"},
     {"match": {"os": "ios-xe"}, "slug": "cisco-ios-xe"},
-]}}).classify.model_dump()["platforms"]
+]}}).platforms.model_dump()["rules"]
 
 
 def _leaf(role="leaf", dn="topology/pod-2/node-1115/sys"):
@@ -49,9 +49,19 @@ class FakeDevice:
         return True
 
 
-def _cfg(dry_run=False, enabled=True, **fabric):
-    return parse_settings({"classify": {"dry_run": dry_run, "platforms": RULES,
-                                        "fabric": {"enabled": enabled, **fabric}}}).classify.model_dump()
+def _plat(dry_run=False):
+    return parse_settings({"platforms": {"dry_run": dry_run, "rules": RULES}}).platforms.model_dump()
+
+
+def _fab(dry_run=False, enabled=True, **fabric):
+    return parse_settings({"fabric": {"dry_run": dry_run, "enabled": enabled, **fabric}}).fabric.model_dump()
+
+
+def _both(nb, dev, nd, dry_run=False, enabled=True):
+    out = {}
+    for part in (apply_platform(nb, dev, nd, _plat(dry_run)), apply_fabric(nb, dev, nd, _fab(dry_run, enabled))):
+        out.update(part)
+    return out
 
 
 def test_platform_rules_first_match_wins():
@@ -80,23 +90,24 @@ def test_fabric_node_ignores_json_null_and_missing():
 
 def test_leaf_gets_platform_role_and_pod_node():
     dev = FakeDevice(platform="cisco-nxos", role="switch")
-    changes = classify_device(FakeNb(), dev, _leaf(), _cfg())
-    assert changes == {"platform": "cisco-aci", "role": "leaf",
-                       "custom_fields": {"fabric_pod": 2, "fabric_node_id": 1115}, "dry_run": False}
-    assert dev.patches == [{"platform": 1, "role": 100,
-                            "custom_fields": {"fabric_pod": 2, "fabric_node_id": 1115}}]
+    nb = FakeNb()
+    assert apply_platform(nb, dev, _leaf(), _plat()) == {"platform": "cisco-aci", "dry_run": False}
+    assert apply_fabric(nb, dev, _leaf(), _fab()) == {
+        "role": "leaf", "custom_fields": {"fabric_pod": 2, "fabric_node_id": 1115}, "dry_run": False}
+    assert dev.patches == [{"platform": 1},
+                           {"role": 100, "custom_fields": {"fabric_pod": 2, "fabric_node_id": 1115}}]
 
 
 def test_dry_run_reports_without_writing():
     dev = FakeDevice(role="switch")
-    changes = classify_device(FakeNb(), dev, _leaf(), _cfg(dry_run=True))
-    assert changes["role"] == "leaf" and changes["dry_run"] is True
+    changes = _both(FakeNb(), dev, _leaf(), dry_run=True)
+    assert changes["role"] == "leaf" and changes["platform"] == "cisco-aci" and changes["dry_run"] is True
     assert dev.patches == []
 
 
 def test_hand_set_role_stays():
     dev = FakeDevice(platform="cisco-aci", role="core", custom_fields={"fabric_pod": 2, "fabric_node_id": 1115})
-    assert classify_device(FakeNb(), dev, _leaf(), _cfg()) == {}
+    assert _both(FakeNb(), dev, _leaf()) == {}
     assert dev.patches == []
 
 
@@ -104,25 +115,26 @@ def test_apic_role_mapping_and_unchanged_is_quiet():
     apic = {"model": "ACIController", "os": "", "description": "APIC VERSION 6.1(6g); PID APIC-SERVER-L4",
             "custom_fields": '{"topSystem_role": "controller", "topSystem_dn": "topology/pod-1/node-1/sys"}'}
     dev = FakeDevice(role="appliance")
-    assert classify_device(FakeNb(), dev, apic, _cfg())["role"] == "fabric-controller"
+    assert apply_fabric(FakeNb(), dev, apic, _fab())["role"] == "fabric-controller"
     done = FakeDevice(platform="cisco-aci", role="fabric-controller",
                       custom_fields={"fabric_pod": 1, "fabric_node_id": 1})
-    assert classify_device(FakeNb(), done, apic, _cfg()) == {}
+    assert _both(FakeNb(), done, apic) == {}
 
 
 def test_fabric_disabled_only_sets_platform():
     dev = FakeDevice(role="switch")
-    assert classify_device(FakeNb(), dev, _leaf(), _cfg(enabled=False)) == {"platform": "cisco-aci", "dry_run": False}
+    assert _both(FakeNb(), dev, _leaf(), enabled=False) == {"platform": "cisco-aci", "dry_run": False}
 
 
 def test_missing_netbox_objects_are_skipped():
     dev = FakeDevice(role="switch")
     nb = FakeNb(platforms=(), roles=(), cfs=())
-    assert classify_device(nb, dev, _leaf(), _cfg()) == {}
+    assert _both(nb, dev, _leaf()) == {}
     assert dev.patches == []
 
 
-def test_classify_defaults_are_off():
-    c = parse_settings({}).classify
-    assert c.dry_run is True and c.platforms == [] and c.fabric.enabled is False
-    assert c.fabric.replace_roles == ["switch", "appliance", "server"]
+def test_defaults_are_off():
+    s = parse_settings({})
+    assert s.platforms.dry_run is True and s.platforms.rules == []
+    assert s.fabric.enabled is False and s.fabric.dry_run is True
+    assert s.fabric.replace_roles == ["switch", "appliance", "server"]

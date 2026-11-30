@@ -260,18 +260,18 @@ class PlatformRule(_Section):
     slug: str                         # NetBox platform slug
 
 
+class Platforms(_Section):
+    dry_run: bool = True              # only log what would change
+    rules: list[PlatformRule] = []    # first match wins; no match = platform left alone
+
+
 class Fabric(_Section):
     enabled: bool = False             # role + pod/node id from Netdisco's ACI plugin (custom_fields.topSystem_*)
+    dry_run: bool = True              # only log what would change
     roles: dict[str, str] = {"leaf": "leaf", "spine": "spine", "controller": "fabric-controller"}
     replace_roles: StrList = ["switch", "appliance", "server"]   # only these roles are replaced
     cf_pod: OptStr = "fabric_pod"
     cf_node_id: OptStr = "fabric_node_id"
-
-
-class Classify(_Section):
-    dry_run: bool = True              # only log what would change
-    platforms: list[PlatformRule] = []    # first match wins; no match = platform left alone
-    fabric: Fabric = Fabric()
 
 
 class Settings(_Section):
@@ -289,7 +289,8 @@ class Settings(_Section):
     auto_create: AutoCreate = AutoCreate()
     jobs: Jobs = Jobs()
     interface_defaults: list[InterfaceDefault] = []
-    classify: Classify = Classify()
+    platforms: Platforms = Platforms()
+    fabric: Fabric = Fabric()
 
 
 class ConfigError(Exception):

@@ -34,7 +34,6 @@ from .aps import (
     _tags_without,
     _wlc_note_block,
 )
-from .classify import classify_device
 from .ha import (
     _HA_CREATED_LINE,
     _HA_NOTE_RE,
@@ -65,6 +64,7 @@ from .log import _DeviceLogAdapter, _sync_error_tls, logger
 from .neighbors import _resolve_neighbor, _resolve_neighbor_by_fdb
 from .netbox import NetboxClient
 from .netdisco import NetdiscoClient
+from .platform_fabric import apply_fabric, apply_platform
 from .util import (
     DEVICE_LOCK_WAIT_S,
     DUMMY_INTERFACES,
@@ -347,7 +347,8 @@ def _sync_device(
     interface_defaults: Optional[list[dict]] = None,  # fill empty interface CFs per device CF
                                                       # (config interface_defaults; see apply_interface_defaults)
     skip_tags: Optional[list[str]] = None,  # device tag slugs that pin a device: never synced or rebuilt
-    classify: Optional[dict] = None,  # platform rules + fabric role/pod/node (config classify)
+    platforms: Optional[dict] = None,  # platform rules (config platforms)
+    fabric: Optional[dict] = None,     # fabric role + pod/node id (config fabric)
     prune: bool = False,
     dry_run: bool = True,
     prune_max_delete_percent: Optional[int] = None,  # bulk rebuild brake (see prune_brake); None = off
@@ -706,14 +707,15 @@ def _sync_device(
                                cf_os_version=cf_os_version, cf_os_name=cf_os_name, cf_os_release=cf_os_release):
         device_changed = True
 
-    classified: dict = {}
-    if classify and (classify.get("platforms") or (classify.get("fabric") or {}).get("enabled")):
-        try:
-            classified = classify_device(nb, nb_device, nd_device, classify, log)
-        except Exception as exc:
-            log.error("Classify error: %s", exc)
-        if classified and not classified.get("dry_run"):
-            device_changed = True
+    platform_changes: dict = {}
+    fabric_changes: dict = {}
+    try:
+        platform_changes = apply_platform(nb, nb_device, nd_device, platforms, log)
+        fabric_changes = apply_fabric(nb, nb_device, nd_device, fabric, log)
+    except Exception as exc:
+        log.error("Platform/fabric error: %s", exc)
+    if any(c and not c.get("dry_run") for c in (platform_changes, fabric_changes)):
+        device_changed = True
 
     # Hoisted above the housekeeping guard: prune (below) needs it too, and it's
     # cheap — just a comprehension over ports already fetched.
@@ -2226,7 +2228,8 @@ def _sync_device(
         "sfps": sfp_counts if sync_sfp else {},
         "aps": ap_counts if sync_modules else {},
         "interface_defaults": default_counts,
-        "classify": classified,
+        "platform": platform_changes,
+        "fabric": fabric_changes,
         "ha_vip": vip_device is not None,
         "orphans": {"removed": orphans_removed, "braked": orphan_stats["braked"]},
         **({"prune": prune_counts} if prune else {}),
