@@ -34,6 +34,7 @@ from .aps import (
     _tags_without,
     _wlc_note_block,
 )
+from .classify import classify_device
 from .ha import (
     _HA_CREATED_LINE,
     _HA_NOTE_RE,
@@ -62,7 +63,6 @@ from .interfaces import (
 )
 from .log import _DeviceLogAdapter, _sync_error_tls, logger
 from .neighbors import _resolve_neighbor, _resolve_neighbor_by_fdb
-from .classify import classify_device
 from .netbox import NetboxClient
 from .netdisco import NetdiscoClient
 from .util import (
