@@ -272,6 +272,7 @@ class Fabric(_Section):
     replace_roles: StrList = ["switch", "appliance", "server"]   # only these roles are replaced
     cf_pod: OptStr = "fabric_pod"
     cf_node_id: OptStr = "fabric_node_id"
+    clusters: dict[str, str] = {}     # Netdisco custom_fields.APIC (IP) → NetBox cluster name of that fabric
 
 
 class Settings(_Section):

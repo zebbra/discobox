@@ -258,6 +258,8 @@ reconcile:                  # gaps selection and discover-missing limits
 #   replace_roles: [switch, appliance, server]   # hand-set roles outside this list stay
 #   cf_pod: fabric_pod
 #   cf_node_id: fabric_node_id
+#   clusters:               # Netdisco APIC (custom_fields.APIC) → NetBox cluster of that fabric;
+#     192.0.2.11: fabric-a.example.net   # a device in a cluster outside this map is left alone
 
 auto_create:
   role: null                # NetBox device-role slug; null disables auto-create

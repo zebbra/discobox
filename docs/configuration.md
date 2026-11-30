@@ -35,7 +35,7 @@ The main `discobox.yaml` sections:
 | `reconcile`, `auto_create` | Device selection for the gaps job (`roles`, `statuses`, `exclude` rules, `require_auth_tag`), the `liveness` gate, `expire` (delete gone devices from Netdisco, see [Expire](operations.md#expire)), discover-missing limits, auto-created devices; see [Device rules](device-rules.md#reconcile-exclude) |
 | `interface_defaults` | Rules (`match` device paths by regex, `set` interface custom fields) that fill empty interface custom fields, e.g. `interface_severity: warning` where `custom_fields.service_team` matches `netops\|campus`; see [Device rules](device-rules.md#interface-defaults) |
 | `platforms` | Device platform by rules on Netdisco fields (`os`, `model`, `description`, `custom_fields.x`); `dry_run` by default; see [Features](features.md) |
-| `fabric` | ACI fabric nodes (Netdisco's `topSystem_role`): role and `fabric_pod`/`fabric_node_id`; off and `dry_run` by default; see [Features](features.md) |
+| `fabric` | ACI fabric nodes (Netdisco's `topSystem_role`): role, `fabric_pod`/`fabric_node_id`, and cluster by APIC (`clusters`); off and `dry_run` by default; see [Features](features.md) |
 | `jobs` | Job schedules (see [Jobs](operations.md#jobs)) |
 | `netdisco` | Per-request SNMP timeout of the discover jobs discobox enqueues |
 | `auth` | `metrics_path`; `token` (prefer `DISCOBOX_AUTH_TOKEN`) |

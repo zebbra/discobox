@@ -87,9 +87,11 @@ def apply_fabric(nb, device, nd_device: dict, cfg: Optional[dict],
                  log: Optional[logging.Logger] = None) -> dict:
     """
     Per the fabric config: for a fabric node, map its role (only replacing a
-    current role in replace_roles; hand-set roles stay) and set the pod/node
-    custom fields. Returns {"role": slug, "custom_fields": {...}, "dry_run": bool}
-    with what differs (written unless dry_run), else {}.
+    current role in replace_roles; hand-set roles stay), set the pod/node
+    custom fields, and the cluster mapped from its APIC (clusters: APIC IP →
+    cluster name; a device in a cluster outside that map is left alone).
+    Returns {"role": slug, "custom_fields": {...}, "cluster": name,
+    "dry_run": bool} with what differs (written unless dry_run), else {}.
     """
     log = log or logging.getLogger(__name__)
     cfg = cfg or {}
@@ -119,4 +121,20 @@ def apply_fabric(nb, device, nd_device: dict, cfg: Optional[dict],
     if cfs:
         changes["custom_fields"] = cfs
         patch["custom_fields"] = _merged_custom_fields(device, cfs)
+    clusters = cfg.get("clusters") or {}
+    cluster_name = clusters.get(node["apic"] or "")
+    current_cluster = getattr(getattr(device, "cluster", None), "name", None)
+    if not cluster_name:
+        if clusters:
+            log.info("Fabric: no cluster mapped for APIC %r", node["apic"])
+    elif current_cluster != cluster_name:
+        if current_cluster and current_cluster not in clusters.values():
+            log.info("Fabric: keeps cluster %r (not a mapped fabric)", current_cluster)
+        else:
+            cid = nb.cluster_id(cluster_name)
+            if cid is None:
+                log.warning("Fabric: cluster %r not found in NetBox", cluster_name)
+            else:
+                changes["cluster"] = cluster_name
+                patch["cluster"] = cid
     return _apply(device, patch, changes, bool(cfg.get("dry_run", True)), "Fabric", log)

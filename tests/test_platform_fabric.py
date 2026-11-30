@@ -33,13 +33,17 @@ class FakeNb:
     def role_id(self, slug):
         return self.roles.get(slug)
 
+    def cluster_id(self, name):
+        return {"fab-a.example.net": 500, "fab-b.example.net": 501}.get(name)
+
     def cf_on(self, name, object_type):
         return name in self.cfs
 
 
 class FakeDevice:
-    def __init__(self, platform=None, role="switch", custom_fields=None):
+    def __init__(self, platform=None, role="switch", custom_fields=None, cluster=None):
         self.platform = SimpleNamespace(slug=platform) if platform else None
+        self.cluster = SimpleNamespace(name=cluster) if cluster else None
         self.role = SimpleNamespace(slug=role)
         self.custom_fields = dict(custom_fields or {})
         self.patches = []
@@ -138,3 +142,33 @@ def test_defaults_are_off():
     assert s.platforms.dry_run is True and s.platforms.rules == []
     assert s.fabric.enabled is False and s.fabric.dry_run is True
     assert s.fabric.replace_roles == ["switch", "appliance", "server"]
+
+
+CLUSTERS = {"192.0.2.11": "fab-a.example.net", "198.51.100.11": "fab-b.example.net"}
+DONE = {"fabric_pod": 2, "fabric_node_id": 1115}
+
+
+def test_cluster_from_apic():
+    dev = FakeDevice(platform="cisco-aci", role="leaf", custom_fields=DONE)
+    assert apply_fabric(FakeNb(), dev, _leaf(), _fab(clusters=CLUSTERS)) == {
+        "cluster": "fab-a.example.net", "dry_run": False}
+    assert dev.patches == [{"cluster": 500}]
+
+
+def test_cluster_moves_between_mapped_fabrics_only():
+    moved = FakeDevice(role="leaf", custom_fields=DONE, cluster="fab-b.example.net")
+    assert apply_fabric(FakeNb(), moved, _leaf(), _fab(clusters=CLUSTERS))["cluster"] == "fab-a.example.net"
+    foreign = FakeDevice(role="leaf", custom_fields=DONE, cluster="vmware-prod")
+    assert apply_fabric(FakeNb(), foreign, _leaf(), _fab(clusters=CLUSTERS)) == {}
+
+
+def test_cluster_unmapped_apic_or_missing_cluster_is_skipped():
+    dev = FakeDevice(role="leaf", custom_fields=DONE)
+    assert apply_fabric(FakeNb(), dev, _leaf(), _fab(clusters={"203.0.113.1": "fab-a.example.net"})) == {}
+    assert apply_fabric(FakeNb(), dev, _leaf(), _fab(clusters={"192.0.2.11": "gone.example.net"})) == {}
+    assert dev.patches == []
+
+
+def test_cluster_already_set_is_quiet():
+    dev = FakeDevice(role="leaf", custom_fields=DONE, cluster="fab-a.example.net")
+    assert apply_fabric(FakeNb(), dev, _leaf(), _fab(clusters=CLUSTERS)) == {}

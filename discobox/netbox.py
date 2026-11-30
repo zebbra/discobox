@@ -74,12 +74,12 @@ class NetboxClient:
         self._cf_on_cache: dict[tuple[str, str], bool] = {}
         self._slug_id_cache: dict[tuple[str, str], int] = {}
 
-    def _slug_id(self, endpoint, kind: str, slug: str) -> Optional[int]:
-        """Id of the object with this slug (cached once found), None when missing or on error."""
+    def _slug_id(self, endpoint, kind: str, slug: str, field: str = "slug") -> Optional[int]:
+        """Id of the object whose `field` equals this value (cached once found), None when missing or on error."""
         key = (kind, slug)
         if key not in self._slug_id_cache:
             try:
-                obj = endpoint.get(slug=slug)
+                obj = endpoint.get(**{field: slug})
             except Exception as exc:
                 logger.warning("%s %r lookup failed: %s", kind, slug, exc)
                 return None
@@ -93,6 +93,9 @@ class NetboxClient:
 
     def role_id(self, slug: str) -> Optional[int]:
         return self._slug_id(self.nb.dcim.device_roles, "role", slug)
+
+    def cluster_id(self, name: str) -> Optional[int]:
+        return self._slug_id(self.nb.virtualization.clusters, "cluster", name, field="name")
 
     def find_device_by_ip(self, ip: str, hostname: str = "", serial: str = "") -> Optional[pynetbox.core.response.Record]:
         """
