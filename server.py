@@ -233,6 +233,7 @@ _AP_PRUNE_INTERFACES: bool          = _S.aps.prune_interfaces
 _REMOVE_ORPHANED: Optional[bool]    = _S.sync.remove_orphaned_interfaces
 _ORPHAN_DELETE_MAX_PERCENT: int     = _S.sync.orphan_delete_max_percent
 _INTERFACE_DEFAULTS: list[dict]     = [r.model_dump() for r in _S.interface_defaults]
+_CLASSIFY:           dict           = _S.classify.model_dump()
 _AP_TYPE_CONFIRMED_UNTAG: list      = list(_S.aps.type_confirmed_untag)
 _TOUCH_COOLDOWN_DAYS: int           = _S.sync.touch_cooldown_days
 _SYNC_SKIP_TAGS: list               = list(_S.sync.skip_tags)
@@ -1090,6 +1091,7 @@ def _run_sync(host: str, sync_mac: bool, sync_ip: bool, sync_modules: bool, sync
             remove_orphaned_interfaces=_REMOVE_ORPHANED,
             orphan_delete_max_percent=_ORPHAN_DELETE_MAX_PERCENT,
             interface_defaults=_INTERFACE_DEFAULTS,
+            classify=_CLASSIFY,
             skip_tags=_SYNC_SKIP_TAGS,
         )
         status = "success" if result.get("ok") else "error"
@@ -1337,6 +1339,7 @@ def _rebuild_device(host: str, dry_run: bool, max_delete_percent: Optional[int] 
             ap_type_confirmed_untag=_AP_TYPE_CONFIRMED_UNTAG,
             orphan_delete_max_percent=_ORPHAN_DELETE_MAX_PERCENT,
             interface_defaults=_INTERFACE_DEFAULTS,
+            classify=_CLASSIFY,
             skip_tags=_SYNC_SKIP_TAGS,
             prune=True, dry_run=dry_run,
             prune_max_delete_percent=max_delete_percent,

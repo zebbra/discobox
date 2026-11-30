@@ -62,6 +62,7 @@ from .interfaces import (
 )
 from .log import _DeviceLogAdapter, _sync_error_tls, logger
 from .neighbors import _resolve_neighbor, _resolve_neighbor_by_fdb
+from .classify import classify_device
 from .netbox import NetboxClient
 from .netdisco import NetdiscoClient
 from .util import (
@@ -346,6 +347,7 @@ def _sync_device(
     interface_defaults: Optional[list[dict]] = None,  # fill empty interface CFs per device CF
                                                       # (config interface_defaults; see apply_interface_defaults)
     skip_tags: Optional[list[str]] = None,  # device tag slugs that pin a device: never synced or rebuilt
+    classify: Optional[dict] = None,  # platform rules + fabric role/pod/node (config classify)
     prune: bool = False,
     dry_run: bool = True,
     prune_max_delete_percent: Optional[int] = None,  # bulk rebuild brake (see prune_brake); None = off
@@ -703,6 +705,15 @@ def _sync_device(
     if nb.update_device_fields(nb_device, nd_device, log=log,
                                cf_os_version=cf_os_version, cf_os_name=cf_os_name, cf_os_release=cf_os_release):
         device_changed = True
+
+    classified: dict = {}
+    if classify and (classify.get("platforms") or (classify.get("fabric") or {}).get("enabled")):
+        try:
+            classified = classify_device(nb, nb_device, nd_device, classify, log)
+        except Exception as exc:
+            log.error("Classify error: %s", exc)
+        if classified and not classified.get("dry_run"):
+            device_changed = True
 
     # Hoisted above the housekeeping guard: prune (below) needs it too, and it's
     # cheap — just a comprehension over ports already fetched.
@@ -2215,6 +2226,7 @@ def _sync_device(
         "sfps": sfp_counts if sync_sfp else {},
         "aps": ap_counts if sync_modules else {},
         "interface_defaults": default_counts,
+        "classify": classified,
         "ha_vip": vip_device is not None,
         "orphans": {"removed": orphans_removed, "braked": orphan_stats["braked"]},
         **({"prune": prune_counts} if prune else {}),

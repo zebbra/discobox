@@ -252,6 +252,28 @@ class InterfaceDefault(_Section):
     physical_only: bool = True        # skip virtual, LAG, bridge and wireless interfaces
 
 
+class PlatformRule(_Section):
+    name: str = ""
+    match: Annotated[dict[str, str], BeforeValidator(_match_patterns)]
+                                      # dotted Netdisco device path → regex (fullmatch, case-insensitive):
+                                      # os, model, vendor, description, custom_fields.x
+    slug: str                         # NetBox platform slug
+
+
+class Fabric(_Section):
+    enabled: bool = False             # role + pod/node id from Netdisco's ACI plugin (custom_fields.topSystem_*)
+    roles: dict[str, str] = {"leaf": "leaf", "spine": "spine", "controller": "fabric-controller"}
+    replace_roles: StrList = ["switch", "appliance", "server"]   # only these roles are replaced
+    cf_pod: OptStr = "fabric_pod"
+    cf_node_id: OptStr = "fabric_node_id"
+
+
+class Classify(_Section):
+    dry_run: bool = True              # only log what would change
+    platforms: list[PlatformRule] = []    # first match wins; no match = platform left alone
+    fabric: Fabric = Fabric()
+
+
 class Settings(_Section):
     auth: Auth = Auth()
     sync: Sync = Sync()
@@ -267,6 +289,7 @@ class Settings(_Section):
     auto_create: AutoCreate = AutoCreate()
     jobs: Jobs = Jobs()
     interface_defaults: list[InterfaceDefault] = []
+    classify: Classify = Classify()
 
 
 class ConfigError(Exception):
