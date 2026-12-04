@@ -8,7 +8,7 @@ same host are dropped while a sync is already in progress.
 
 Endpoints (see /docs):
   POST     /sync             Trigger a device sync (the Netdisco hook)
-  POST     /sync/all         Queue a sync for every device known to Netdisco
+  GET|POST /sync/all         Queue a sync for every device known to Netdisco
   POST     /rebuild          Rebuild one device's inventory to exactly match Netdisco (deletes stale entries)
   POST     /rebuild/all      Bulk rebuild by Netbox filter (GET: progress and results, DELETE: cancel)
   POST     /sync/pause       Hold queued syncs from starting
@@ -1707,7 +1707,7 @@ _SYNC_ALL_PARAMS = {
 
 @app.api_route(
     "/sync/all",
-    methods=["POST"],
+    methods=["GET", "POST"],
     status_code=202,
     dependencies=[Depends(require_auth)],
     summary="Queue a sync for every device known to Netdisco",
