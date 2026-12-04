@@ -52,14 +52,15 @@ def fabric_node(nd_device: dict) -> Optional[dict]:
     }
 
 
-def _apply(device, patch: dict, changes: dict, dry_run: bool, what: str, log) -> dict:
+def _apply(device, patch: dict, changes: dict, dry_run: bool, what: str, log,
+           level: int = logging.INFO) -> dict:
     if not changes:
         return {}
     if dry_run:
-        log.info("%s (dry run): would set %s", what, changes)
+        log.log(level, "%s (dry run): would set %s", what, changes)
     else:
         device.update(patch)
-        log.info("%s: set %s", what, changes)
+        log.log(level, "%s: set %s", what, changes)
     return {**changes, "dry_run": dry_run}
 
 
@@ -80,7 +81,7 @@ def apply_platform(nb, device, nd_device: dict, cfg: Optional[dict],
         log.warning("Platform: %r not found in NetBox", slug)
         return {}
     return _apply(device, {"platform": pid}, {"platform": slug},
-                  bool(cfg.get("dry_run", True)), "Platform", log)
+                  bool(cfg.get("dry_run", True)), "Platform", log, logging.DEBUG)
 
 
 def apply_fabric(nb, device, nd_device: dict, cfg: Optional[dict],
