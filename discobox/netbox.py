@@ -94,6 +94,9 @@ class NetboxClient:
     def role_id(self, slug: str) -> Optional[int]:
         return self._slug_id(self.nb.dcim.device_roles, "role", slug)
 
+    def inventory_role_id(self, slug: str) -> Optional[int]:
+        return self._slug_id(self.nb.dcim.inventory_item_roles, "inventory_role", slug)
+
     def cluster_id(self, name: str) -> Optional[int]:
         return self._slug_id(self.nb.virtualization.clusters, "cluster", name, field="name")
 
@@ -1375,9 +1378,11 @@ class NetboxClient:
         name: str,
         model: str,
         serial: str,
+        role: Optional[int] = None,
     ) -> str:
         """
         Create or update an Inventory Item representing an SFP on an interface.
+        role (inventory item role id) is set on create and on an item without one.
 
         Returns one of: "created", "updated", "unchanged".
         """
@@ -1394,20 +1399,25 @@ class NetboxClient:
                 patch["serial"] = serial
             if (inv.part_id or "") != model:
                 patch["part_id"] = model
+            if role and not inv.role:
+                patch["role"] = role
             if not patch:
                 return "unchanged"
             inv.update(patch)
             return "updated"
 
-        self.nb.dcim.inventory_items.create(
-            device=device.id,
-            name=name,
-            manufacturer=manufacturer.id,
-            part_id=model,
-            serial=serial,
-            component_type="dcim.interface",
-            component_id=iface.id,
-        )
+        payload: dict = {
+            "device": device.id,
+            "name": name,
+            "manufacturer": manufacturer.id,
+            "part_id": model,
+            "serial": serial,
+            "component_type": "dcim.interface",
+            "component_id": iface.id,
+        }
+        if role:
+            payload["role"] = role
+        self.nb.dcim.inventory_items.create(**payload)
         return "created"
 
     def upsert_inventory_item(
@@ -1417,9 +1427,11 @@ class NetboxClient:
         manufacturer: Optional[pynetbox.core.response.Record],
         model: str,
         serial: str,
+        role: Optional[int] = None,
     ) -> str:
         """
         Create or update a device-level Inventory Item (no component link).
+        role (inventory item role id) is set on create and on an item without one.
 
         Returns one of: "created", "updated", "unchanged".
         """
@@ -1436,6 +1448,8 @@ class NetboxClient:
                 patch["serial"] = serial
             if model and (inv.part_id or "") != model:
                 patch["part_id"] = model
+            if role and not inv.role:
+                patch["role"] = role
             if not patch:
                 return "unchanged"
             inv.update(patch)
@@ -1446,5 +1460,7 @@ class NetboxClient:
             payload["part_id"] = model
         if manufacturer:
             payload["manufacturer"] = manufacturer.id
+        if role:
+            payload["role"] = role
         self.nb.dcim.inventory_items.create(**payload)
         return "created"

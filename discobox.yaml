@@ -261,6 +261,12 @@ reconcile:                  # gaps selection and discover-missing limits
 #   clusters:               # Netdisco APIC (custom_fields.APIC) → NetBox cluster of that fabric;
 #     192.0.2.11: fabric-a.example.net   # a device in a cluster outside this map is left alone
 
+# inventory_roles:          # inventory item role slug per item kind discobox creates; set on create
+#   transceiver: transceiver  # and on items without a role (hand-set roles stay); unset = no roles
+#   fan: fan
+#   power_supply: power-supply
+#   stack_cable: stack-cable
+
 auto_create:
   role: null                # NetBox device-role slug; null disables auto-create
   site: null                # fallback NetBox site slug (overridden by SNMP location)

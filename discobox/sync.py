@@ -84,6 +84,18 @@ from .util import (
 )
 
 
+def _inventory_role_ids(nb, inventory_roles: Optional[dict], log) -> dict:
+    """Config inventory_roles (kind → role slug) as kind → role id; unknown slugs are warned and skipped."""
+    ids = {}
+    for kind, slug in (inventory_roles or {}).items():
+        rid = nb.inventory_role_id(slug)
+        if rid is None:
+            log.warning("Inventory role %r (%s) not found in NetBox", slug, kind)
+        else:
+            ids[kind] = rid
+    return ids
+
+
 def _fill_module_names(nd_mods: list[dict]) -> None:
     """Synthesize missing module names in-place from description + parent chain.
 
@@ -349,6 +361,7 @@ def _sync_device(
     skip_tags: Optional[list[str]] = None,  # device tag slugs that pin a device: never synced or rebuilt
     platforms: Optional[dict] = None,  # platform rules (config platforms)
     fabric: Optional[dict] = None,     # fabric role + pod/node id (config fabric)
+    inventory_roles: Optional[dict] = None,  # item kind → inventory item role slug (config inventory_roles)
     prune: bool = False,
     dry_run: bool = True,
     prune_max_delete_percent: Optional[int] = None,  # bulk rebuild brake (see prune_brake); None = off
@@ -744,6 +757,7 @@ def _sync_device(
     ip_counts: dict[str, int] = {"created": 0, "fixed": 0, "moved": 0, "unchanged": 0, "skipped": 0, "error": 0}
     mod_counts: dict[str, int] = {"created": 0, "updated": 0, "unchanged": 0, "error": 0}
     sfp_counts: dict[str, int] = {"created": 0, "updated": 0, "unchanged": 0, "error": 0}
+    inv_roles = _inventory_role_ids(nb, inventory_roles, log)
     ap_counts: dict[str, int] = {"updated": 0, "unchanged": 0, "not_found": 0, "error": 0, "skipped": 0}
 
     # slot_to_module populated during module sync; consumed by interface→module pass.
@@ -1362,7 +1376,7 @@ def _sync_device(
                     action = nb.upsert_inventory_item(
                         fan_target, fan_name,
                         manufacturer if fan_model else None,
-                        fan_model, fan_serial,
+                        fan_model, fan_serial, role=inv_roles.get("fan"),
                     )
                     fan_counts[action] += 1
                     current_bare_inventory_names_by_device.setdefault(fan_target.id, set()).add(fan_name)
@@ -1404,7 +1418,7 @@ def _sync_device(
                 action = nb.upsert_inventory_item(
                     psu_target, psu_name,
                     manufacturer if psu_model else None,
-                    psu_model, psu_serial,
+                    psu_model, psu_serial, role=inv_roles.get("power_supply"),
                 )
                 psu_counts[action] += 1
                 current_bare_inventory_names_by_device.setdefault(psu_target.id, set()).add(psu_name)
@@ -1485,6 +1499,7 @@ def _sync_device(
                 try:
                     action = nb.upsert_inventory_item(
                         cable_target, cable_name, manufacturer, cable_model, cable_serial,
+                        role=inv_roles.get("stack_cable"),
                     )
                     stack_cable_counts[action] += 1
                     current_bare_inventory_names_by_device.setdefault(cable_target.id, set()).add(cable_name)
@@ -2010,7 +2025,8 @@ def _sync_device(
                 log.debug("  SFP %-20s skipped: interface not in Netbox", name)
                 continue
             try:
-                action = nb.upsert_sfp(target_device, iface, manufacturer, name, model, serial)
+                action = nb.upsert_sfp(target_device, iface, manufacturer, name, model, serial,
+                                       role=inv_roles.get("transceiver"))
                 sfp_counts[action] += 1
                 current_sfp_iface_ids.add(iface.id)
                 if action != "unchanged":

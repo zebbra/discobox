@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Annotated, Any, Optional, Union
+from typing import Annotated, Any, Literal, Optional, Union
 
 import yaml
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
@@ -275,6 +275,9 @@ class Fabric(_Section):
     clusters: dict[str, str] = {}     # Netdisco custom_fields.APIC (IP) → NetBox cluster name of that fabric
 
 
+InventoryRoleKind = Literal["transceiver", "fan", "power_supply", "stack_cable"]
+
+
 class Settings(_Section):
     auth: Auth = Auth()
     sync: Sync = Sync()
@@ -292,6 +295,8 @@ class Settings(_Section):
     interface_defaults: list[InterfaceDefault] = []
     platforms: Platforms = Platforms()
     fabric: Fabric = Fabric()
+    inventory_roles: dict[InventoryRoleKind, str] = {}   # item kind → NetBox inventory item role slug;
+                                                         # set on create and on items without a role
 
 
 class ConfigError(Exception):

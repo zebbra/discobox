@@ -235,6 +235,7 @@ _ORPHAN_DELETE_MAX_PERCENT: int     = _S.sync.orphan_delete_max_percent
 _INTERFACE_DEFAULTS: list[dict]     = [r.model_dump() for r in _S.interface_defaults]
 _PLATFORMS:          dict           = _S.platforms.model_dump()
 _FABRIC:             dict           = _S.fabric.model_dump()
+_INVENTORY_ROLES:    dict           = dict(_S.inventory_roles)
 _AP_TYPE_CONFIRMED_UNTAG: list      = list(_S.aps.type_confirmed_untag)
 _TOUCH_COOLDOWN_DAYS: int           = _S.sync.touch_cooldown_days
 _SYNC_SKIP_TAGS: list               = list(_S.sync.skip_tags)
@@ -1094,6 +1095,7 @@ def _run_sync(host: str, sync_mac: bool, sync_ip: bool, sync_modules: bool, sync
             interface_defaults=_INTERFACE_DEFAULTS,
             platforms=_PLATFORMS,
             fabric=_FABRIC,
+            inventory_roles=_INVENTORY_ROLES,
             skip_tags=_SYNC_SKIP_TAGS,
         )
         status = "success" if result.get("ok") else "error"
@@ -1343,6 +1345,7 @@ def _rebuild_device(host: str, dry_run: bool, max_delete_percent: Optional[int] 
             interface_defaults=_INTERFACE_DEFAULTS,
             platforms=_PLATFORMS,
             fabric=_FABRIC,
+            inventory_roles=_INVENTORY_ROLES,
             skip_tags=_SYNC_SKIP_TAGS,
             prune=True, dry_run=dry_run,
             prune_max_delete_percent=max_delete_percent,

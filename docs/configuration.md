@@ -36,6 +36,7 @@ The main `discobox.yaml` sections:
 | `interface_defaults` | Rules (`match` device paths by regex, `set` interface custom fields) that fill empty interface custom fields, e.g. `interface_severity: warning` where `custom_fields.service_team` matches `netops\|campus`; see [Device rules](device-rules.md#interface-defaults) |
 | `platforms` | Device platform by rules on Netdisco fields (`os`, `model`, `description`, `custom_fields.x`); `dry_run` by default; see [Features](features.md) |
 | `fabric` | ACI fabric nodes (Netdisco's `topSystem_role`): role, `fabric_pod`/`fabric_node_id`, and cluster by APIC (`clusters`); off and `dry_run` by default; see [Features](features.md) |
+| `inventory_roles` | Inventory item role slug per item kind (`transceiver`, `fan`, `power_supply`, `stack_cable`), set on create and on items without a role; hand-set roles stay; empty by default |
 | `jobs` | Job schedules (see [Jobs](operations.md#jobs)) |
 | `netdisco` | Per-request SNMP timeout of the discover jobs discobox enqueues |
 | `auth` | `metrics_path`; `token` (prefer `DISCOBOX_AUTH_TOKEN`) |
