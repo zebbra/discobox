@@ -319,6 +319,7 @@ PORT_BLACKLIST_PREFIXES: tuple[str, ...] = (
     "appgigabitethernet",
     "eobc",
     "sdwan",
+    "tunnel",             # Cisco GRE/DMVPN Tunnel0, ACI tunnel1..n (VXLAN TEPs)
 )
 
 def vendor_from_chassis(chassis: dict) -> Optional[str]:

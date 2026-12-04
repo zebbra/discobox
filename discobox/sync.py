@@ -1921,6 +1921,9 @@ def _sync_device(
         port_name = entry.get("port")
         if not address or not port_name:
             continue
+        if str(port_name).lower().startswith(PORT_BLACKLIST_PREFIXES):
+            log.debug("  IP %-20s skipped: blacklisted interface %s", address, port_name)
+            continue
         # Build CIDR if needed
         if "/" not in str(address) and subnet:
             try:

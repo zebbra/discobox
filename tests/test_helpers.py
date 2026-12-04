@@ -977,3 +977,10 @@ if __name__ == "__main__":
     test_merged_custom_fields()
     test_vendor_from_chassis_over_fortinet_samples()
     print("OK — all tests passed")
+
+
+def test_tunnel_interfaces_blacklisted() -> None:
+    from discobox.util import PORT_BLACKLIST_PREFIXES
+    for name in ("Tunnel0", "Tunnel100", "tunnel12"):
+        assert name.lower().startswith(PORT_BLACKLIST_PREFIXES)
+    assert not "TenGigabitEthernet1/1".lower().startswith(PORT_BLACKLIST_PREFIXES)
