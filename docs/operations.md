@@ -48,6 +48,15 @@ reconcile:
 
 Start with the dry run: run the job (`POST /jobs/expire/run?wait=true`), check `/expire` and the log, then set `dry_run: false` and an interval. Each delete is logged with its reason and counted in `discobox_expire_deleted_total`; the Netdisco job carries `discobox expire: <reason>` as its log message. Skipped while paused or when the gaps result is too old (`jobs.gaps.max_age`), aborted while Netdisco's queue is over `reconcile.max_queued` / `max_failed`. Needs a Netdisco API user with the `api_admin` role.
 
+### IP aliases (renumber candidates)
+
+A Netbox primary IP that Netdisco doesn't key a device on, but holds as an alias (device IP) of a device, is not "not in Netdisco": a discover for it only rediscovers the holder. The gaps job looks each such IP up (one Netdisco search per IP) and lists it in `GET /ip-aliases` instead (`discobox_gaps_ip_aliases{same_device}`), so discover-missing leaves it alone:
+
+- `same_device: true`: the holder's name matches the Netbox device (with or without domain). Netdisco keys the device on the wrong IP; a Netdisco renumber to the Netbox primary IP fixes it (`netdisco-do renumber -d <netdisco_ip> -e <ip>`, or a `renumber` job via `POST /api/v1/queue/jobs`). The job is queued, so it can take a while.
+- `same_device: false`: another device holds the address, e.g. a cluster member while Netbox has the floating IP, or an address conflict. Don't renumber a cluster member onto a VIP.
+
+discobox doesn't renumber by itself.
+
 Each job's last result (start, end, status `ok | deferred | skipped | aborted | error`, summary) is kept in `discobox.jobs.json` in the state dir, so after a restart the next run follows the last one; an overdue job runs shortly after startup (gaps after 1 minute, discover-missing after 5 minutes, types-bare after 30 s). Any job also runs on demand: the status page's "run now", or `POST /jobs/<name>/run` (e.g. from an external scheduler). Metrics per job (label `name`, since `job` would collide with the scrape job): `discobox_job_last_run_timestamp_seconds`, `discobox_job_last_success_timestamp_seconds`, `discobox_job_duration_seconds`, `discobox_job_next_run_timestamp_seconds`, `discobox_job_runs_total{name,status}`. Per-device metrics carry the device in `device`.
 
 ---
@@ -71,7 +80,7 @@ Actions are POST. `GET /sync` and `GET /rebuild` still work but are deprecated: 
 | `/jobs` | GET | no | Every job: schedule, last run and result, next run; plus the retry queue (JSON) |
 | `/jobs/<name>/run` | POST | yes | Run a job now: `202` in the background, `?wait=true` answers with the result; `409` while it's running. discover-missing and fix-tags take `?max_enqueue=N`, discover-missing `&offset=N`; for expire `?max_enqueue=N` caps the delete jobs |
 | `/gaps` | GET | yes | The last gaps result as JSON, answered immediately. `?refresh=true` starts the gaps job in the background (`running` shows it's in progress; the first call without a result starts one too), `?lists=true` adds the device lists, `?wait=true` runs it synchronously (may exceed proxy timeouts) |
-| `/not-in-netdisco`, `/not-in-netbox`, `/tag-mismatches`, `/expire`, `/unknown-devices` | GET | no | The gap lists (JSON) |
+| `/not-in-netdisco`, `/not-in-netbox`, `/tag-mismatches`, `/expire`, `/ip-aliases`, `/unknown-devices` | GET | no | The gap lists (JSON) |
 | `/refresh-ip` | GET, POST | yes | Primary IPv4 of Netbox devices from their name: DNS (`refresh_ip.domains`), else the Netdisco device by that name. `?device=<name or id>` (repeatable) and/or any Netbox device filter (`?has_primary_ip=false&role=switch`). `dry_run=true` (default) reports per device `set` / `replace` / `unchanged` / `error`; `POST …&dry_run=false` writes, also over a differing primary IP. The address stays on the device's interface that holds it, else goes on the dummy interface `main` until the next sync moves it; one held by another device is an error, or with `&move=true` (exactly one `device=`, no filter) a `move`: taken off that device's interface, clearing its primary IP if this was it. Roles in `refresh_ip.exclude_roles` (default `lwapp-ap`) are never written: `error` for a `device=`, left out and counted as `excluded` for a filter |
 | `/types/library` | GET, POST | yes | DeviceType enrichment report; `POST …&apply=true` writes (see [Features](features.md)) |
 | `/config` | GET | yes | Effective settings (secrets masked) and the env vars in use |

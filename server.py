@@ -18,6 +18,7 @@ Endpoints (see /docs):
   POST     /jobs/<name>/run  Run a job now
   GET      /gaps             The last gaps result (Netbox ↔ Netdisco)
   GET      /expire           Netdisco devices the expire job deletes (last gaps run)
+  GET      /ip-aliases       Netbox primary IPs Netdisco has as an alias of a device (last gaps run)
   GET/POST /refresh-ip        Primary IPv4 of Netbox devices from DNS / Netdisco (dry-run unless POST dry_run=false)
   GET/POST /types/library    Enrich DeviceTypes from the devicetype-library (dry-run unless POST apply=true)
   GET      /config, /stats, /metrics, /health
@@ -86,6 +87,7 @@ from metrics import (
     fix_tags_enqueued_total,
     gaps_excluded,
     gaps_expire,
+    gaps_ip_aliases,
     gaps_netbox_devices,
     gaps_netdisco_devices,
     gaps_no_auth_tag,
@@ -522,12 +524,15 @@ def _run_gaps() -> dict:
     gaps_excluded.set(counts.get("excluded", 0))
     gaps_no_auth_tag.set(counts.get("no_auth_tag", 0))
     gaps_expire.set(counts.get("expire", 0))
+    gaps_ip_aliases.labels(same_device="true").set(counts.get("renumber", 0))
+    gaps_ip_aliases.labels(same_device="false").set(counts.get("ip_aliases", 0) - counts.get("renumber", 0))
     summary = {k: v for k, v in counts.items() if not k.endswith("_list")}
     with _reconcile_gaps_lock:
         _save_gap(_NOT_IN_NETDISCO_FILE, counts["not_in_netdisco_list"])
         _save_gap(_NOT_IN_NETBOX_FILE, counts["not_in_netbox_list"])
         _save_gap(_TAG_MISMATCHES_FILE, counts["tag_mismatches_list"])
         _save_gap(_EXPIRE_FILE, counts.get("expire_list", []))
+        _save_gap(_IP_ALIASES_FILE, counts.get("ip_aliases_list", []))
         _save_gaps_counts(summary)
     return summary
 
@@ -562,6 +567,8 @@ def _job_gaps() -> JobResult:
         parts.append(f"{c['no_auth_tag']} without auth tag")
     if c.get("expire"):
         parts.append(f"{c['expire']} to expire")
+    if c.get("ip_aliases"):
+        parts.append(f"{c['ip_aliases']} IP aliases ({c.get('renumber', 0)} to renumber)")
     return JobResult(summary=", ".join(parts), data=c)
 
 
@@ -870,6 +877,7 @@ _reconcile_gaps_lock = threading.Lock()
 # (devices no longer missing are dropped on the next run).
 _DISCOVER_ATTEMPTS_FILE: str = os.path.join(_STATE_DIR, "discobox.discover_attempts.json")
 _EXPIRE_FILE: str = os.path.join(_STATE_DIR, "discobox.expire.json")
+_IP_ALIASES_FILE: str = os.path.join(_STATE_DIR, "discobox.ip_aliases.json")
 
 # WLC AP pass: skip the APs while the WLC's AP list is unchanged (per-WLC state
 # file here), full pass every aps.full_pass_days and on every rebuild.
@@ -1876,6 +1884,7 @@ def index(request: Request) -> HTMLResponse:
         not_in_netdisco = _load_gap(_NOT_IN_NETDISCO_FILE)
         not_in_netbox = _load_gap(_NOT_IN_NETBOX_FILE)
         tag_mismatches = _load_gap(_TAG_MISMATCHES_FILE)
+        ip_aliases = _load_gap(_IP_ALIASES_FILE)
         attempts = _load_attempts()
     for d in not_in_netdisco:
         a = attempts.get(d["ip"])
@@ -1897,6 +1906,7 @@ def index(request: Request) -> HTMLResponse:
         "stale": [d for d in not_in_netbox if d.get("stale")],
         "stale_hours": f"{_NOT_IN_NETBOX_STALE_HOURS:g}" if _NOT_IN_NETBOX_STALE_HOURS else "",
         "tag_mismatches": tag_mismatches,
+        "ip_aliases": ip_aliases,
         "unknown": unknown,
         "types": _types_summary(),
         "yesterday": (date.today() - timedelta(days=1)).isoformat(),
@@ -1968,6 +1978,7 @@ async def stats() -> dict:
         not_in_netdisco_list = _load_gap(_NOT_IN_NETDISCO_FILE)
         not_in_netbox_list = _load_gap(_NOT_IN_NETBOX_FILE)
         tag_mismatches_count = len(_load_gap(_TAG_MISMATCHES_FILE))
+        ip_aliases_list = _load_gap(_IP_ALIASES_FILE)
     return {
         "version": __version__,
         "paused": _is_paused(),
@@ -1980,6 +1991,8 @@ async def stats() -> dict:
         "not_in_netbox_count": sum(1 for d in not_in_netbox_list if not d.get("stale")),
         "not_in_netbox_stale_count": sum(1 for d in not_in_netbox_list if d.get("stale")),
         "tag_mismatches_count": tag_mismatches_count,
+        "ip_aliases_count": len(ip_aliases_list),
+        "renumber_count": sum(1 for d in ip_aliases_list if d.get("same_device")),
         "liveness_enabled": bool(_LIVENESS_URL),
         "liveness": _load_liveness_status() or None,
     }
@@ -2174,6 +2187,7 @@ def gaps_view(
             result["not_in_netbox_list"] = _load_gap(_NOT_IN_NETBOX_FILE)
             result["tag_mismatches_list"] = _load_gap(_TAG_MISMATCHES_FILE)
             result["expire_list"] = _load_gap(_EXPIRE_FILE)
+            result["ip_aliases_list"] = _load_gap(_IP_ALIASES_FILE)
     return result
 
 
@@ -2242,6 +2256,13 @@ async def tag_mismatches() -> list:
 async def expire_list() -> list:
     with _reconcile_gaps_lock:
         return _load_gap(_EXPIRE_FILE)
+
+
+@app.get("/ip-aliases", summary="Netbox primary IPs Netdisco has as an alias of a device (last reconcile); "
+                              "same_device: the holder is this device, a renumber candidate")
+async def ip_aliases() -> list:
+    with _reconcile_gaps_lock:
+        return _load_gap(_IP_ALIASES_FILE)
 
 
 # ── Entry point ────────────────────────────────────────────────────────────────

@@ -198,6 +198,12 @@ gaps_tag_mismatches = Gauge(
     "Netdisco devices with a missing or Netbox-mismatched auth tag (last gaps run)",
     **_reg,
 )
+gaps_ip_aliases = Gauge(
+    "discobox_gaps_ip_aliases",
+    "Netbox primary IPs Netdisco has as an alias of another device IP (last gaps run)",
+    ["same_device"],
+    **_reg,
+)
 gaps_excluded = Gauge(
     "discobox_gaps_excluded",
     "Netbox devices left out by reconcile.exclude (last gaps run)",

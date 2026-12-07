@@ -125,6 +125,13 @@
   </table>{% else %}<p class="muted">none</p>{% endif %}
 </details>
 
+<details><summary>Netbox IP is a Netdisco alias: <b>{{ ip_aliases|length }}</b>{% set rn = ip_aliases|selectattr("same_device")|list %}{% if rn %} <span class="muted">({{ rn|length }} same device: renumber in Netdisco)</span>{% endif %} · <a href="/ip-aliases">JSON</a></summary>
+  {% if ip_aliases %}
+  <table><tr><th>Netbox IP</th><th>Netbox name</th><th>Netdisco IP</th><th>Netdisco name</th><th>Same device</th></tr>
+  {% for d in ip_aliases %}<tr><td>{{ d.ip }}</td><td>{{ d.name }}</td><td>{{ d.netdisco_ip }}</td><td>{{ d.netdisco_name }}</td><td>{{ "yes" if d.same_device else "no" }}</td></tr>{% endfor %}
+  </table>{% else %}<p class="muted">none</p>{% endif %}
+</details>
+
 <details><summary>Hooks for devices not in Netbox: <b>{{ unknown|length }}</b> · <a href="/unknown-devices">JSON</a></summary>
   {% if unknown %}
   <table><tr><th>IP</th><th>Hostname</th><th>Last seen</th></tr>

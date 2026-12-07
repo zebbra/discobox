@@ -362,6 +362,7 @@ def find_gaps(
     require_auth_tag: bool = False,    # unknown to Netdisco and no auth tag: counted, not listed
     expire_statuses: Optional[list] = None,     # Netbox statuses whose Netdisco device expire deletes
     expire_stale_days: Optional[float] = None,  # not in Netbox and not discovered for this long: expire
+    check_aliases: bool = True,        # look up each not-in-Netdisco IP among Netdisco's device IPs
 ) -> dict:
     """
     Compare Netbox with Netdisco (read-only on both): Netbox devices (roles,
@@ -390,6 +391,14 @@ def find_gaps(
     expire_stale_days older than Netdisco's newest. Pseudo devices, excluded
     Netbox devices and IPs that are the primary IP of another Netbox device
     (a new device on an old address) are never listed.
+
+    With check_aliases, every Netbox primary IP Netdisco doesn't key a device
+    on is looked up among all of Netdisco's device IPs: one that another
+    Netdisco device holds as an alias moves to the ip_aliases list (a discover
+    for it would only rediscover the holder). same_device marks a holder whose
+    name matches the Netbox device: Netdisco keys it on the wrong IP and a
+    renumber to the Netbox primary IP fixes it. Otherwise it is a cluster
+    member (Netbox has the VIP) or an address conflict.
 
     Raises when Netdisco's device list can't be fetched.
     """
@@ -443,6 +452,11 @@ def find_gaps(
             entry["status"] = "unknown" if alive is None else ("up" if alive else "down")
         not_in_netdisco.append(entry)
 
+    ip_aliases = _find_ip_aliases(nd, nd_by_ip, not_in_netdisco, log) if check_aliases else []
+    if ip_aliases:
+        held = {e["ip"] for e in ip_aliases}
+        not_in_netdisco = [e for e in not_in_netdisco if e["ip"] not in held]
+
     # Deliberately NOT role/status-scoped: a device under any other role or
     # status still counts as "in Netbox" for the not-in-Netbox list.
     expire_status_set = {str(s).lower() for s in expire_statuses or []}
@@ -471,11 +485,13 @@ def find_gaps(
     counts.update({
         "not_in_netdisco": len(not_in_netdisco) - offline, "offline": offline,
         "not_in_netbox": len(not_in_netbox) - stale, "not_in_netbox_stale": stale,
-        "tag_mismatches": len(tag_mismatches),
+        "tag_mismatches": len(tag_mismatches), "ip_aliases": len(ip_aliases),
+        "renumber": sum(1 for e in ip_aliases if e["same_device"]),
     })
-    log.info("Gaps: not_in_netdisco=%d (+%d offline)  not_in_netbox=%d (+%d stale)  tag_mismatches=%d  excluded=%d  no_auth_tag=%d",
+    log.info("Gaps: not_in_netdisco=%d (+%d offline)  not_in_netbox=%d (+%d stale)  tag_mismatches=%d  "
+             "ip_aliases=%d (renumber %d)  excluded=%d  no_auth_tag=%d",
              counts["not_in_netdisco"], offline, counts["not_in_netbox"], stale, len(tag_mismatches),
-             counts["excluded"], counts["no_auth_tag"])
+             counts["ip_aliases"], counts["renumber"], counts["excluded"], counts["no_auth_tag"])
     expire = _expire_candidates(nb, nd_all_devices, not_in_netbox, nb_kept_ips, expire_statuses,
                                 expire_stale_days, exclude, log)
     counts["expire"] = len(expire)
@@ -485,7 +501,36 @@ def find_gaps(
     counts["not_in_netdisco_list"] = not_in_netdisco
     counts["not_in_netbox_list"] = not_in_netbox
     counts["tag_mismatches_list"] = tag_mismatches
+    counts["ip_aliases_list"] = ip_aliases
     return counts
+
+
+def _short(name) -> str:
+    return str(name or "").strip().lower().split(".")[0]
+
+
+def _find_ip_aliases(nd: "NetdiscoClient", nd_by_ip: dict, not_in_netdisco: list[dict],
+                     log: logging.Logger) -> list[dict]:
+    """The ip_aliases list of find_gaps: not-in-Netdisco IPs another Netdisco device holds as an alias."""
+    out: list[dict] = []
+    for entry in not_in_netdisco:
+        ip = entry["ip"]
+        try:
+            holder_ip = nd.find_canonical_ip(ip)
+        except Exception as exc:
+            log.debug("Gaps: alias lookup for %s failed: %s", ip, exc)
+            continue
+        if not holder_ip or holder_ip == ip:
+            continue
+        holder = nd_by_ip.get(holder_ip) or {}
+        nd_name = holder.get("name") or holder.get("dns") or ""
+        nb_short = _short(entry.get("name"))
+        same = bool(nb_short) and nb_short in {_short(holder.get("name")), _short(holder.get("dns"))}
+        out.append({"ip": ip, "name": entry.get("name"), "netdisco_ip": holder_ip,
+                    "netdisco_name": nd_name, "same_device": same})
+        log.info("Gaps: %s (%s) is an alias of Netdisco device %s (%s)%s", ip, entry.get("name"),
+                 holder_ip, nd_name, ": same device, renumber candidate" if same else "")
+    return out
 
 
 def _is_pseudo(d: dict) -> bool:
