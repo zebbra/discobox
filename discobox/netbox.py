@@ -3,6 +3,7 @@
 import ipaddress
 import logging
 import re
+import threading
 from typing import Callable, Optional, Union
 
 import pynetbox
@@ -38,6 +39,24 @@ class _ChangelogSession(requests.Session):
     def request(self, method, url, **kwargs):
         self._on_request(method.upper())
         return super().request(method, url, **kwargs)
+
+
+# Parallel syncs at startup all miss the cache at once: the note is logged once per process.
+_alias_cf_noted: set = set()
+_alias_cf_noted_lock = threading.Lock()
+
+
+def _note_alias_cf_off(cf: str, object_type: str) -> None:
+    with _alias_cf_noted_lock:
+        if (cf, object_type) in _alias_cf_noted:
+            return
+        _alias_cf_noted.add((cf, object_type))
+    kind = object_type.split(".")[-1].replace("type", "")
+    logger.info(
+        "Type aliases: custom field %r is not on %s, so %s types are matched by types.%s_aliases "
+        "(config), part number and model only. Fine unless you want raw model names stored on those types.",
+        cf, object_type, kind, kind,
+    )
 
 
 class NetboxClient:
@@ -623,10 +642,7 @@ class NetboxClient:
             enabled = object_type in assigned
             self._alias_cf_enabled[object_type] = enabled
             if not enabled:
-                logger.info(
-                    "Type alias custom field %r not assigned to %s: alias lookup via Netbox disabled",
-                    self.type_alias_cf, object_type,
-                )
+                _note_alias_cf_off(self.type_alias_cf, object_type)
         return self._alias_cf_enabled[object_type]
 
     def type_alias_field(self, object_type: str) -> Optional[str]:
