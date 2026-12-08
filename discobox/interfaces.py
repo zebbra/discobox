@@ -1,6 +1,7 @@
 """Interfaces: Netdisco port → Netbox interface, matching, PoE, orphan removal."""
 
 import logging
+import re
 from typing import Optional
 
 from .netbox import NetboxClient
@@ -18,6 +19,29 @@ from .util import (
 )
 
 ORPHAN_DELETE_MIN_ALLOWED = 5    # small devices: this many orphans are always fine
+
+# stack member in a port name: GigabitEthernet3/0/12, Te3/1/4, GE3/0/1 → 3
+_STACK_MEMBER_RE = re.compile(r"^[a-z][a-z-]*?(\d+)/\d+/\d+$", re.IGNORECASE)
+
+
+def _stack_member(name: str) -> Optional[str]:
+    m = _STACK_MEMBER_RE.match(str(name).strip())
+    return m.group(1) if m else None
+
+
+def _gone_stack_members(orphans: list[str], nd_names: set) -> Optional[set]:
+    """
+    The stack members whose ports are all gone, when the orphans are exactly
+    that: every orphan names a member (Gi3/0/12), Netdisco reports no port of
+    those members and still ports of another member. None otherwise.
+    """
+    gone = {_stack_member(n) for n in orphans}
+    if not orphans or None in gone:
+        return None
+    nd_members = {_stack_member(n) for n in nd_names if n} - {None}
+    if not nd_members or nd_members & gone:
+        return None
+    return gone
 
 
 def _remove_orphaned_interfaces(
@@ -40,7 +64,11 @@ def _remove_orphaned_interfaces(
     from a failed ifName walk) when Netdisco reports ports and none of them
     digit-only — on devices that really name ports "1".."48" (HP/Aruba) the
     brake still holds.
-    stats, if given, gets "braked": the orphans the brake kept.
+    Exempt too: a whole stack member removed. Every deletable orphan names a
+    member (Gi3/0/12, Te3/1/4), Netdisco reports no port of those members and
+    still ports (with names, not ifIndex digits) of another member.
+    stats, if given, gets "braked": the orphans the brake kept, and
+    "braked_names": their names.
     """
     nd_lower = {str(n).lower() for n in nd_names if n}
     nd_digit_names = any(str(n).strip().isdigit() for n in nd_names if n)
@@ -78,7 +106,13 @@ def _remove_orphaned_interfaces(
             len(unowned_kept), ", ".join(sorted(unowned_kept)[:10]) + (" …" if len(unowned_kept) > 10 else ""),
         )
     limit = max(ORPHAN_DELETE_MIN_ALLOWED, len(existing) * max_percent // 100)
-    if candidates and (nd_port_count == 0 or len(candidates) > limit):
+    gone = None
+    if candidates and nd_port_count and not nd_digit_names and len(candidates) > limit:
+        gone = _gone_stack_members([n for n, _ in candidates], nd_names)
+        if gone:
+            log.info("  Orphan brake lifted: stack member(s) %s gone entirely (%d interfaces, limit %d)",
+                     ", ".join(sorted(gone, key=int)), len(candidates), limit)
+    if candidates and not gone and (nd_port_count == 0 or len(candidates) > limit):
         log.warning(
             "  Orphan cleanup skipped: %d of %d interfaces would go (Netdisco ports: %d, limit %d) — "
             "discovery incomplete? Check the device, or run a rebuild",
@@ -86,6 +120,7 @@ def _remove_orphaned_interfaces(
         )
         if stats is not None:
             stats["braked"] = stats.get("braked", 0) + len(candidates)
+            stats.setdefault("braked_names", []).extend(n for n, _ in candidates)
         candidates = []
     if ifindex_junk:
         log.info("  %d digit-only orphan(s) (ifIndex as name?), not braked: %s", len(ifindex_junk),

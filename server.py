@@ -19,6 +19,7 @@ Endpoints (see /docs):
   GET      /gaps             The last gaps result (Netbox ↔ Netdisco)
   GET      /expire           Netdisco devices the expire job deletes (last gaps run)
   GET      /ip-aliases       Netbox primary IPs Netdisco has as an alias of a device (last gaps run)
+  GET      /orphans-braked   Devices whose orphan cleanup the brake holds back (fix: rebuild)
   GET/POST /refresh-ip        Primary IPv4 of Netbox devices from DNS / Netdisco (dry-run unless POST dry_run=false)
   GET/POST /types/library    Enrich DeviceTypes from the devicetype-library (dry-run unless POST apply=true)
   GET      /config, /stats, /metrics, /health
@@ -879,6 +880,32 @@ _DISCOVER_ATTEMPTS_FILE: str = os.path.join(_STATE_DIR, "discobox.discover_attem
 _EXPIRE_FILE: str = os.path.join(_STATE_DIR, "discobox.expire.json")
 _IP_ALIASES_FILE: str = os.path.join(_STATE_DIR, "discobox.ip_aliases.json")
 
+# Devices whose orphan cleanup the brake keeps back, by Netbox device name:
+# set by each sync that braked, dropped by a sync that didn't or a rebuild.
+_ORPHANS_BRAKED_FILE: str = os.path.join(_STATE_DIR, "discobox.orphans_braked.json")
+_orphans_braked_lock = threading.Lock()
+
+
+def _load_orphans_braked() -> dict:
+    data = _load_gap(_ORPHANS_BRAKED_FILE)
+    return data if isinstance(data, dict) else {}
+
+
+def _record_orphans_braked(device: str, ip: str, names: Optional[list]) -> None:
+    """Keep or drop device's entry: names = the interfaces the brake kept (empty: none)."""
+    with _orphans_braked_lock:
+        data = _load_orphans_braked()
+        if names:
+            now = time.time()
+            prev = data.get(device) or {}
+            data[device] = {"device": device, "ip": ip, "braked": len(names), "interfaces": sorted(names)[:20],
+                            "since": prev.get("since", now), "last": now}
+        elif device in data:
+            del data[device]
+        else:
+            return
+        _save_gap(_ORPHANS_BRAKED_FILE, data)
+
 # WLC AP pass: skip the APs while the WLC's AP list is unchanged (per-WLC state
 # file here), full pass every aps.full_pass_days and on every rebuild.
 configure_ap_fingerprint(_STATE_DIR if _S.aps.skip_unchanged else None, _S.aps.full_pass_days)
@@ -1210,6 +1237,8 @@ def _run_sync(host: str, sync_mac: bool, sync_ip: bool, sync_modules: bool, sync
             for action, count in result["orphans"].items():
                 orphans_total.labels(action=action).inc(count)
             device_orphans_braked.labels(device=instance).set(result["orphans"]["braked"])
+            if result.get("hostname"):
+                _record_orphans_braked(result["hostname"], host, result.get("orphans_braked_names"))
         if result.get("ha_vip"):
             ha_vip_total.inc()
         logger.info("Sync %s for %s in %.1fs", status, instance, elapsed)
@@ -1377,6 +1406,7 @@ def _rebuild_outcome(result: dict, host: str, dry_run: bool) -> RebuildResponse:
         orphans_total.labels(action="removed").inc(result["orphans"]["removed"])
         # the prune pass deletes the braked own ones (source-less ones stay; the next sync re-reports them)
         device_orphans_braked.labels(device=result["hostname"]).set(0)
+        _record_orphans_braked(result["hostname"], host, None)
     logger.info(
         "rebuild %s for %s%s: %s", status, host, " [dry-run]" if dry_run else "",
         prune_result,
@@ -1886,6 +1916,8 @@ def index(request: Request) -> HTMLResponse:
         tag_mismatches = _load_gap(_TAG_MISMATCHES_FILE)
         ip_aliases = _load_gap(_IP_ALIASES_FILE)
         attempts = _load_attempts()
+    with _orphans_braked_lock:
+        orphans_braked = sorted(_load_orphans_braked().values(), key=lambda d: -d["braked"])
     for d in not_in_netdisco:
         a = attempts.get(d["ip"])
         if a:
@@ -1907,6 +1939,7 @@ def index(request: Request) -> HTMLResponse:
         "stale_hours": f"{_NOT_IN_NETBOX_STALE_HOURS:g}" if _NOT_IN_NETBOX_STALE_HOURS else "",
         "tag_mismatches": tag_mismatches,
         "ip_aliases": ip_aliases,
+        "orphans_braked": orphans_braked,
         "unknown": unknown,
         "types": _types_summary(),
         "yesterday": (date.today() - timedelta(days=1)).isoformat(),
@@ -1979,6 +2012,8 @@ async def stats() -> dict:
         not_in_netbox_list = _load_gap(_NOT_IN_NETBOX_FILE)
         tag_mismatches_count = len(_load_gap(_TAG_MISMATCHES_FILE))
         ip_aliases_list = _load_gap(_IP_ALIASES_FILE)
+    with _orphans_braked_lock:
+        orphans_braked_count = len(_load_orphans_braked())
     return {
         "version": __version__,
         "paused": _is_paused(),
@@ -1993,6 +2028,7 @@ async def stats() -> dict:
         "tag_mismatches_count": tag_mismatches_count,
         "ip_aliases_count": len(ip_aliases_list),
         "renumber_count": sum(1 for d in ip_aliases_list if d.get("same_device")),
+        "orphans_braked_count": orphans_braked_count,
         "liveness_enabled": bool(_LIVENESS_URL),
         "liveness": _load_liveness_status() or None,
     }
@@ -2188,6 +2224,8 @@ def gaps_view(
             result["tag_mismatches_list"] = _load_gap(_TAG_MISMATCHES_FILE)
             result["expire_list"] = _load_gap(_EXPIRE_FILE)
             result["ip_aliases_list"] = _load_gap(_IP_ALIASES_FILE)
+        with _orphans_braked_lock:
+            result["orphans_braked_list"] = sorted(_load_orphans_braked().values(), key=lambda d: -d["braked"])
     return result
 
 
@@ -2263,6 +2301,13 @@ async def expire_list() -> list:
 async def ip_aliases() -> list:
     with _reconcile_gaps_lock:
         return _load_gap(_IP_ALIASES_FILE)
+
+
+@app.get("/orphans-braked", summary="Devices whose orphan cleanup the delete brake holds back (per sync, not "
+                                  "per gaps run): interfaces kept, since when. Fix: check the device, then rebuild")
+async def orphans_braked() -> list:
+    with _orphans_braked_lock:
+        return sorted(_load_orphans_braked().values(), key=lambda d: -d["braked"])
 
 
 # ── Entry point ────────────────────────────────────────────────────────────────

@@ -150,7 +150,8 @@ def test_orphan_brake_on_empty_or_mass_deletion() -> None:
     stats: dict = {}
     assert _remove_orphaned_interfaces(_nb(), existing, {"Gi1/0/2"}, 1, "source", "netdisco", 25,
                                        logging.getLogger(), stats=stats) == []
-    assert stats == {"braked": 17}   # own uncabled orphans: Gi1/0/1, Gi1/0/5, 15 Te
+    assert stats["braked"] == 17   # own uncabled orphans: Gi1/0/1, Gi1/0/5, 15 Te
+    assert len(stats["braked_names"]) == 17 and "Gi1/0/1" in stats["braked_names"]
 
 
 def test_orphan_digit_names_bypass_brake_unless_netdisco_has_digit_ports() -> None:

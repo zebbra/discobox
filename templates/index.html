@@ -132,6 +132,13 @@
   </table>{% else %}<p class="muted">none</p>{% endif %}
 </details>
 
+<details><summary>Orphan cleanup braked: <b>{{ orphans_braked|length }}</b> <span class="muted">(fix: check the device, then rebuild)</span> · <a href="/orphans-braked">JSON</a></summary>
+  {% if orphans_braked %}
+  <table><tr><th>Device</th><th>IP</th><th>Kept</th><th>Interfaces</th><th>Since</th></tr>
+  {% for d in orphans_braked %}<tr><td>{{ d.device }}</td><td>{{ d.ip }}</td><td>{{ d.braked }}</td><td>{{ d.interfaces|join(", ") }}{% if d.braked > d.interfaces|length %} …{% endif %}</td><td>{{ d.since|ts }}</td></tr>{% endfor %}
+  </table>{% else %}<p class="muted">none</p>{% endif %}
+</details>
+
 <details><summary>Hooks for devices not in Netbox: <b>{{ unknown|length }}</b> · <a href="/unknown-devices">JSON</a></summary>
   {% if unknown %}
   <table><tr><th>IP</th><th>Hostname</th><th>Last seen</th></tr>

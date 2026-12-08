@@ -2251,5 +2251,6 @@ def _sync_device(
         "fabric": fabric_changes,
         "ha_vip": vip_device is not None,
         "orphans": {"removed": orphans_removed, "braked": orphan_stats["braked"]},
+        "orphans_braked_names": orphan_stats.get("braked_names", []),
         **({"prune": prune_counts} if prune else {}),
     }
