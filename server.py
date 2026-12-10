@@ -1149,6 +1149,8 @@ def _run_sync(host: str, sync_mac: bool, sync_ip: bool, sync_modules: bool, sync
         if result.get("reason") == "pinned":
             # A tag from sync.skip_tags on the Netbox device: left alone on purpose.
             status = "skipped"
+            if result.get("hostname"):
+                _record_orphans_braked(result["hostname"], host, None)   # nothing to fix while pinned
         if result.get("reason") == "ip_held_by_other_device":
             # Netdisco has the address on another device that isn't in Netbox
             # (logged): nothing this sync can fix, so no failed flag or auto-pause.
