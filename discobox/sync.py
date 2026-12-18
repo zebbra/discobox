@@ -48,6 +48,7 @@ from .ha import (
     _handle_vip_device,
     _is_own_vip,
     _pick_primary_chassis,
+    _reclaim_member_ip,
     _resolve_ha_member_ip,
 )
 from .interfaces import (
@@ -65,6 +66,7 @@ from .neighbors import _resolve_neighbor, _resolve_neighbor_by_fdb
 from .netbox import NetboxClient
 from .netdisco import NetdiscoClient
 from .platform_fabric import apply_fabric, apply_platform
+from .refresh_ip import Resolver
 from .util import (
     DEVICE_LOCK_WAIT_S,
     DUMMY_INTERFACES,
@@ -346,6 +348,8 @@ def _sync_device(
     ha_metrics_tls_verify: bool = True,
     ha_metrics_instance_label: str = "instance",
     ha_mgmt_iface_name: str = "mgmt1",
+    ip_resolver: Optional[Resolver] = None,  # DNS: a member's own address on its VIP device moves
+                                             # to the member (None = off)
     cf_controller: Optional[str] = "controller",  # object CF (→ Device) set on devices a
                                                    # controller reports, e.g. WLC → AP
     ap_prune_interfaces: bool = True,  # APs keep only GigabitEthernet0 + Dot11Radio<n>, no empty bays
@@ -548,6 +552,16 @@ def _sync_device(
                     pre_redirect.name, nb_device.name,
                 )
 
+                # The VIP device may hold the member's own address (DNS says so):
+                # then it isn't a cluster address at all, move it to the member.
+                member_ip_reclaimed = False
+                if ip_resolver is not None and not _ha_node_info((pre_redirect.name or "").split(".")[0]):
+                    if _reclaim_member_ip(nb, nb_device, ip, ip_resolver, log,
+                                          iface_source_cf, iface_source_value):
+                        member_ip_reclaimed = device_changed = True
+                        pre_redirect = nb.nb.dcim.devices.get(pre_redirect.id) or pre_redirect
+                        nb_device = nb.nb.dcim.devices.get(nb_device.id) or nb_device
+
                 # Find partner node by swapping node indicator in hostname
                 partner_dev = nb.find_ha_partner(nb_device.name)
                 mgmt_prefix = _guess_prefix_len(nb_device, partner_dev, pre_redirect)
@@ -624,7 +638,7 @@ def _sync_device(
                     # hostname mismatch redirected us here) it's the floating/cluster
                     # address, so it belongs on the VIP device, not wherever a prior
                     # vip_mode may have left it.
-                    if _ensure_member_ip(nb, vip_device, ip, mgmt_prefix, ha_mgmt_iface_name, log,
+                    if not member_ip_reclaimed and _ensure_member_ip(nb, vip_device, ip, mgmt_prefix, ha_mgmt_iface_name, log,
                                          iface_source_cf, iface_source_value):
                         device_changed = True
                 try:

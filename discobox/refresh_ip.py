@@ -89,6 +89,11 @@ def _host(address: object) -> str:
     return str(address or "").split("/")[0]
 
 
+def _role_value(ip_obj) -> str:
+    role = getattr(ip_obj, "role", None)
+    return str(getattr(role, "value", role) or "").lower()
+
+
 def _prefix_len(nb: NetboxClient, ip: str) -> int:
     """Mask of the smallest Netbox prefix containing ip; 32 when none does."""
     lengths = []
@@ -178,7 +183,10 @@ def refresh_primary_ip(
             if item.get("from_primary"):
                 # Netbox refuses to reassign an address that is a device's primary
                 from_dev.update({"primary_ip4": None})
-            ip_obj.update({"assigned_object_type": "dcim.interface", "assigned_object_id": iface.id})
+            patch = {"assigned_object_type": "dcim.interface", "assigned_object_id": iface.id}
+            if from_dev is not None and _role_value(ip_obj) == "vip":
+                patch["role"] = None      # the device's own address, by its name: no VIP
+            ip_obj.update(patch)
         device.update({"primary_ip4": ip_obj.id})
     except Exception as exc:
         log.error("refresh-ip %s: %s", device.name, exc)

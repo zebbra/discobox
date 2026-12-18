@@ -1,6 +1,7 @@
 """refresh-ip: name resolution (DNS, Netdisco fallback), IP placement, and the endpoint's validation."""
 from __future__ import annotations
 
+import logging
 import os
 import sys
 import tempfile
@@ -13,6 +14,7 @@ import pytest  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
 
 import server  # noqa: E402
+from discobox.ha import _reclaim_member_ip  # noqa: E402
 from discobox.refresh_ip import Resolver, refresh_primary_ip, refresh_primary_ips  # noqa: E402
 
 DNS = {"sw1.net.example.com.": ["192.0.2.10"], "multi.example.com.": ["192.0.2.1", "192.0.2.2"]}
@@ -167,6 +169,30 @@ def test_move_never_from_a_non_interface_owner() -> None:
     ip, other = _foreign(owner_primary=True, object_type="virtualization.vminterface")
     item = refresh_primary_ip(_nb(ips=[ip], devices=[other]), _dev(), _resolver(), dry_run=False, move=True)
     assert item["action"] == "error" and not hasattr(ip, "updates")
+
+
+def test_move_drops_the_vip_role() -> None:
+    ip, other = _foreign(owner_primary=True)
+    ip.role = NS(value="vip", label="VIP")
+    item = refresh_primary_ip(_nb(ips=[ip], devices=[other]), _dev(), _resolver(), dry_run=False, move=True)
+    assert item["applied"]
+    assert ip.updates == [{"assigned_object_type": "dcim.interface", "assigned_object_id": 901, "role": None}]
+
+
+def test_ha_member_reclaims_its_own_address_from_the_vip_only_by_dns() -> None:
+    log = logging.getLogger("t")
+    ip, vip = _foreign(owner_primary=True)                 # 192.0.2.10 on the VIP device
+    nb, member = _nb(ips=[ip], devices=[vip]), _dev()      # sw1 resolves to 192.0.2.10
+    assert _reclaim_member_ip(nb, member, "192.0.2.10", _resolver(), log, "source")
+    assert vip.updates == [{"primary_ip4": None}] and member.updates == [{"primary_ip4": 5}]
+
+    ip, vip = _foreign(owner_primary=True)
+    nb, member = _nb(ips=[ip], devices=[vip]), _dev()
+    assert not _reclaim_member_ip(nb, member, "192.0.2.11", _resolver(), log)     # DNS says another IP
+    nd = [{"ip": "192.0.2.10", "name": "sw2", "dns": None}]
+    sw2 = _Rec(id=1, name="sw2", primary_ip4=None)                                  # only Netdisco knows it
+    assert not _reclaim_member_ip(nb, sw2, "192.0.2.10", _resolver(nd_devices=nd), log)
+    assert not hasattr(vip, "updates") and not hasattr(ip, "updates")
 
 
 # ── endpoint ────────────────────────────────────────────────────────────────────

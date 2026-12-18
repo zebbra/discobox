@@ -8,6 +8,7 @@ import pynetbox
 import requests
 
 from .netbox import NetboxClient
+from .refresh_ip import Resolver, refresh_primary_ip
 
 HA_NOTE_BEGIN = "<!-- discobox:ha -->"
 HA_NOTE_END = "<!-- /discobox:ha -->"
@@ -294,6 +295,35 @@ def _ensure_ha_member_ip(
         log.warning("HA management-IP lookup for %r failed: %s", device.name, exc)
         return False
     return _ensure_member_ip(nb, device, target_ip, prefix_len, mgmt_iface_name, log, source_cf, source_value)
+
+
+def _reclaim_member_ip(
+    nb: "NetboxClient",
+    member: pynetbox.core.response.Record,
+    ip: str,
+    resolver: Resolver,
+    log: logging.Logger,
+    source_cf: Optional[str] = None,
+    source_value: str = "netdisco",
+) -> bool:
+    """
+    The synced ip sits on the cluster's VIP device, but DNS resolves the member's
+    own name to it: it is the member's management address, wrongly on the VIP.
+    Move it to the member and make it its primary (refresh-ip's move). DNS only:
+    a cluster address must never be taken from the VIP on a weaker hint.
+    """
+    resolved, source, _ = resolver.resolve(member.name or "")
+    if source != "dns" or resolved != ip:
+        return False
+    item = refresh_primary_ip(nb, member, resolver, dry_run=False, source_cf=source_cf,
+                              source_value=source_value, move=True)
+    if not item.get("applied"):
+        log.warning("  %s resolves to %s, but moving it there failed: %s",
+                    member.name, ip, item.get("error") or item.get("action"))
+        return False
+    log.warning("  %s is %s's own address (DNS), not the cluster's: moved from %s to it",
+                ip, member.name, item.get("from_device") or "?")
+    return True
 
 
 def _create_ha_peer(

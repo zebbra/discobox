@@ -259,6 +259,7 @@ _LIBRARY_OVERLAY: Optional[str] = _S.library.overlay
 _LIBRARY_ROLES:   list          = list(_S.library.roles)
 _REFRESH_IP_DOMAINS: list       = list(_S.refresh_ip.domains)
 _REFRESH_IP_EXCLUDE_ROLES: list = list(_S.refresh_ip.exclude_roles)
+_SYNC_IP_RESOLVER = Resolver(_REFRESH_IP_DOMAINS)   # DNS only: HA member address on its VIP
 _REBUILD_MAX_DEVICES: int        = _S.rebuild.max_devices
 _REBUILD_MAX_DELETE_PERCENT: Optional[int] = _S.rebuild.max_delete_percent
 _LIBRARY_MAPPING: dict          = _S.library.device_types
@@ -1097,7 +1098,7 @@ def _run_sync(host: str, sync_mac: bool, sync_ip: bool, sync_modules: bool, sync
             housekeeping=housekeeping,
             lldp_clear_stale=lldp_clear_stale,
             vip_mode=_VIP_MODE,
-            vip_mode_by_vendor=_VIP_MODE_BY_VENDOR,
+            vip_mode_by_vendor=_VIP_MODE_BY_VENDOR, ip_resolver=_SYNC_IP_RESOLVER,
             cf_neighbor_text=cf_neighbor_text,
             cf_neighbor_port=cf_neighbor_port,
             cf_neighbor_device=cf_neighbor_device,
@@ -1364,7 +1365,7 @@ def _rebuild_device(host: str, dry_run: bool, max_delete_percent: Optional[int] 
             housekeeping=_DEFAULT_HOUSEKEEPING if dry_run else True,
             remove_orphaned_interfaces=_REMOVE_ORPHANED, ap_full=not dry_run,
             lldp_clear_stale=_DEFAULT_LLDP_CLEAR_STALE,
-            vip_mode=_VIP_MODE, vip_mode_by_vendor=_VIP_MODE_BY_VENDOR,
+            vip_mode=_VIP_MODE, vip_mode_by_vendor=_VIP_MODE_BY_VENDOR, ip_resolver=_SYNC_IP_RESOLVER,
             cf_neighbor_text=_CF_NEIGHBOR_TEXT, cf_neighbor_port=_CF_NEIGHBOR_PORT,
             cf_neighbor_device=_CF_NEIGHBOR_DEVICE, cf_neighbor_iface=_CF_NEIGHBOR_IFACE,
             cable_scope=_CABLE_SCOPE, cable_source_cf=_CABLE_SOURCE_CF, cable_source_value=_CABLE_SOURCE_VALUE,
