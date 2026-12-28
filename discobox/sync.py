@@ -61,6 +61,7 @@ from .interfaces import (
     interface_defaults_for,
     port_to_netbox,
 )
+from .ip_sync import sync_ips
 from .log import _DeviceLogAdapter, _sync_error_tls, logger
 from .neighbors import _resolve_neighbor, _resolve_neighbor_by_fdb
 from .netbox import NetboxClient
@@ -365,6 +366,7 @@ def _sync_device(
     skip_tags: Optional[list[str]] = None,  # device tag slugs that pin a device: never synced or rebuilt
     platforms: Optional[dict] = None,  # platform rules (config platforms)
     fabric: Optional[dict] = None,     # fabric role + pod/node id (config fabric)
+    ip_sync: Optional[dict] = None,    # interface IPs by rule, independent of sync_ip (config ip_sync)
     inventory_roles: Optional[dict] = None,  # item kind → inventory item role slug (config inventory_roles)
     prune: bool = False,
     dry_run: bool = True,
@@ -1994,6 +1996,15 @@ def _sync_device(
         except Exception as exc:
             log.warning("  Could not restore primary IP %s: %s", ip, exc)
 
+    # Interface IPs by rule (config ip_sync), whatever sync_ip says
+    ip_sync_result = sync_ips(nb, nd, nb_device, ip_sync, vip_mode, resolver=ip_resolver,
+                              dry_run=prune and dry_run, source_cf=iface_source_cf,
+                              source_value=iface_source_value, log=log)
+    written = ip_sync_result.get("written") or {}
+    ip_counts["created"] += written.get("created", 0)
+    ip_counts["fixed"] += written.get("updated", 0)
+    ip_counts["error"] += written.get("error", 0)
+
     # ── SFPs ──────────────────────────────────────────────────────────────────────
 
     if sync_sfp:
@@ -2263,6 +2274,7 @@ def _sync_device(
         "interface_defaults": default_counts,
         "platform": platform_changes,
         "fabric": fabric_changes,
+        "ip_sync": ip_sync_result,
         "ha_vip": vip_device is not None,
         "orphans": {"removed": orphans_removed, "braked": orphan_stats["braked"]},
         "orphans_braked_names": orphan_stats.get("braked_names", []),

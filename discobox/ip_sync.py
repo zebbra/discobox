@@ -1,10 +1,12 @@
 """
-Interface IPs by rule (config ip_sync), planned per device. Read-only: the plan
-lists what a write would do, nothing is changed in Netbox.
+Interface IPs by rule (config ip_sync). plan_ips lists what would be done and
+writes nothing; sync_ips (part of every sync) logs that plan and, with
+dry_run off, carries out exactly it.
 
 Profile threenode: the floating IPs of an HA pair belong on the same-named
 interface of the cluster's VIP device (x0001p1h/x0001p2h → x0001p0h). Both
 members report them, so the plan is per cluster, whichever member is asked for.
+A missing VIP device is created from the member's role, site, tenant and type.
 """
 from __future__ import annotations
 
@@ -16,15 +18,16 @@ from typing import Optional
 
 import requests
 
-from .ha import _ha_node_info
+from .ha import _create_ha_peer, _ha_node_info
 from .netbox import NetboxClient
 from .netdisco import NetdiscoClient
-from .refresh_ip import _host
-from .util import _reraise_if_gateway_error, device_matches
+from .refresh_ip import Resolver, _host, refresh_primary_ip
+from .util import _device_lock, _reraise_if_gateway_error, device_matches
 
 log = logging.getLogger("discobox.ip_sync")
 
 _CHUNK = 50
+_LOG_CONFLICTS = 20
 _DNS_NAME_RE = re.compile(r"[0-9a-z_-]+(\.[0-9a-z_-]+)*")
 GLOBAL_VRF = "global"
 
@@ -219,8 +222,14 @@ def _vip_device(nb: NetboxClient, member_name: str):
     return info[2] + domain, None
 
 
-def plan_ips(nb: NetboxClient, nd: NetdiscoClient, device, rules: list[dict]) -> dict:
+def plan_ips(nb: NetboxClient, nd: NetdiscoClient, device, rules: list[dict],
+             resolver: Optional[Resolver] = None) -> dict:
     """What syncing the interface IPs of device's cluster by its ip_sync rule would do. Writes nothing."""
+    return _plan(nb, nd, device, rules, resolver)[0]
+
+
+def _plan(nb, nd, device, rules, resolver) -> tuple[dict, dict]:
+    """(plan, context): the context has the Netbox objects a write needs."""
     rule = rule_for(device, rules)
     if rule is None:
         raise IpSyncError(f"{device.name}: no ip_sync rule matches")
@@ -236,12 +245,10 @@ def plan_ips(nb: NetboxClient, nd: NetdiscoClient, device, rules: list[dict]) ->
     read = [m for m in member_report if m["ips"] is not None]
     if not read:
         raise IpSyncError("; ".join(warnings))
-    if target is None:
-        warnings.append(f"{target_name} is not in Netbox: create it before the IPs can be written")
-
     existing = _existing(nb, list(found))
     vrfs = PrefixVrf(nb)
-    items = []
+    items: list[dict] = []
+    vrf_ids: dict = {}
     for host in sorted(found, key=lambda h: (h.version, h)):
         data = found[host]
         ports = sorted(data["ports"].values())
@@ -262,14 +269,20 @@ def plan_ips(nb: NetboxClient, nd: NetdiscoClient, device, rules: list[dict]) ->
         vrf, reason = vrfs.lookup(host)
         if vrf:
             item["vrf"], item["prefix"] = vrf["name"], vrf["prefix"]
+            vrf_ids[item["address"]] = vrf["id"]
         _classify(item, existing.get(host, []), vrf, reason, target)
         items.append(item)
 
-    missing_ifaces, stale = [], []
+    stale = []
+    have = {} if target is None else {i.name.lower(): i for i in nb.nb.dcim.interfaces.filter(device_id=target.id)}
+    wanted = {i["interface"].lower(): i["interface"] for i in items if i["status"] != "conflict"}
+    missing_ifaces = sorted(name for low, name in wanted.items() if low not in have)
+    primary = _host(getattr(getattr(target, "primary_ip4", None), "address", None)) or None
+    primary_note = None
+    if primary is None and resolver is not None:
+        primary, _, detail = resolver.resolve(target_name)
+        primary_note = f"from DNS ({detail})" if primary else detail
     if target is not None:
-        have = {i.name.lower() for i in nb.nb.dcim.interfaces.filter(device_id=target.id)}
-        wanted = {i["interface"].lower(): i["interface"] for i in items}
-        missing_ifaces = sorted(name for low, name in wanted.items() if low not in have)
         if len(read) == len(members):            # an unread member may still hold it
             for obj in nb.nb.ipam.ip_addresses.filter(device_id=target.id):
                 held = _assigned(obj) or {}
@@ -291,11 +304,158 @@ def plan_ips(nb: NetboxClient, nd: NetdiscoClient, device, rules: list[dict]) ->
         "by_vrf": dict(Counter(i["vrf"] or "unknown" for i in items)),
         "conflicts": dict(Counter(i["reason"] for i in items if i["status"] == "conflict")),
     }
-    log.info("ip-sync %s (dry run): %d IPs, %d new, %d exist, %d conflicts", target_name,
-             summary["total"], summary["new"], summary["exists"], summary["conflict"])
-    return {
+    plan = {
         "dry_run": True, "device": device.name, "rule": rule.get("name") or None, "profile": rule["profile"],
-        "target": {"device": target_name, "exists": target is not None, "interfaces_to_create": missing_ifaces},
+        "target": {"device": target_name, "exists": target is not None, "interfaces_to_create": missing_ifaces,
+                   "primary_ip": primary, "primary_ip_note": primary_note},
         "members": member_report, "summary": summary, "warnings": warnings,
         "items": items, "not_in_netdisco": stale, "other_interfaces": other,
     }
+    objects = {o.id: o for objs in existing.values() for o in objs}
+    return plan, {"target": target, "ifaces": have, "vrf_ids": vrf_ids, "objects": objects}
+
+
+def _cf_value(value):
+    """A custom field value as the API takes it back: objects by id."""
+    if isinstance(value, (list, tuple)):
+        return [_cf_value(v) for v in value]
+    if isinstance(value, dict):
+        return value.get("id", value)
+    return getattr(value, "id", value)
+
+
+def _create_target(nb, device, plan: dict, copy_cfs: list, source_cf, source_value, log):
+    target = _create_ha_peer(nb, device, plan["target"]["device"], "", source_cf, source_value)
+    log.info("  VIP device %r created", target.name)
+    current = dict(getattr(device, "custom_fields", None) or {})
+    cfs = {f: _cf_value(current[f]) for f in copy_cfs or [] if current.get(f) not in (None, "", [])}
+    if cfs:
+        target.update({"custom_fields": cfs})
+    return target
+
+
+def _create_ips(nb, payloads: list[dict], counts: dict, log) -> None:
+    for i in range(0, len(payloads), _CHUNK):
+        chunk = payloads[i:i + _CHUNK]
+        try:
+            nb.nb.ipam.ip_addresses.create(chunk)
+            counts["created"] += len(chunk)
+            continue
+        except Exception as exc:                 # all or nothing: find the one Netbox refuses
+            log.debug("  IP sync: bulk create refused, one by one: %s", exc)
+        for payload in chunk:
+            try:
+                nb.nb.ipam.ip_addresses.create(payload)
+                counts["created"] += 1
+            except Exception as exc:
+                counts["error"] += 1
+                log.error("  IP %s could not be created: %s", payload["address"], exc)
+
+
+def _apply(nb, device, plan: dict, ctx: dict, resolver, copy_cfs, source_cf, source_value, log) -> dict:
+    """Carry out the plan: VIP device, its interfaces, then the new and changed IPs. Conflicts stay as they are."""
+    counts = {"created": 0, "updated": 0, "error": 0}
+    todo = [i for i in plan["items"] if i["status"] == "new" or i.get("changes")]
+    target, ifaces = ctx["target"], dict(ctx["ifaces"])
+    if todo:
+        try:
+            if target is None:
+                target = _create_target(nb, device, plan, copy_cfs, source_cf, source_value, log)
+            types = {i.name.lower(): getattr(getattr(i, "type", None), "value", None)
+                     for i in nb.nb.dcim.interfaces.filter(device_id=device.id)} \
+                if plan["target"]["interfaces_to_create"] else {}
+            for name in plan["target"]["interfaces_to_create"]:
+                payload = {"device": target.id, "name": name, "type": types.get(name.lower()) or "virtual"}
+                if source_cf and nb.cf_on(source_cf, "dcim.interface"):
+                    payload["custom_fields"] = {source_cf: source_value}
+                ifaces[name.lower()] = nb.nb.dcim.interfaces.create(**payload)
+                log.info("  %s: interface %r created", target.name, name)
+        except Exception as exc:
+            counts["error"] += 1
+            log.error("  IP sync: %s could not be prepared, no IPs written: %s", plan["target"]["device"], exc)
+            return counts
+
+    own = {"custom_fields": {source_cf: source_value}} if source_cf and nb.cf_on(source_cf, "ipam.ipaddress") else {}
+    payloads = []
+    for item in todo:
+        assigned = {"assigned_object_type": "dcim.interface",
+                    "assigned_object_id": ifaces[item["interface"].lower()].id}
+        if item["status"] == "new":
+            payloads.append({"address": item["address"], "vrf": ctx["vrf_ids"][item["address"]], "status": "active",
+                             "role": "vip", "dns_name": item["dns_name"] or "", **assigned, **own})
+            continue
+        patch = dict(assigned) if "interface" in item["changes"] else {}
+        if "dns_name" in item["changes"]:
+            patch["dns_name"] = item["changes"]["dns_name"]
+        try:
+            ctx["objects"][next(e["id"] for e in item["netbox"] if e["vrf"] == item["vrf"])].update(patch)
+            counts["updated"] += 1
+        except Exception as exc:
+            counts["error"] += 1
+            log.error("  IP %s could not be updated: %s", item["address"], exc)
+    _create_ips(nb, payloads, counts, log)
+
+    if target is not None and not getattr(target, "primary_ip4", None) and plan["target"]["primary_ip"]:
+        done = refresh_primary_ip(nb, target, resolver, dry_run=False, source_cf=source_cf, source_value=source_value)
+        if not done.get("applied"):
+            log.warning("  %s: no primary IP set: %s", target.name, done.get("error") or done.get("action"))
+    return counts
+
+
+def _log_plan(plan: dict, dry_run: bool, log) -> None:
+    s, target = plan["summary"], plan["target"]
+    log.info("IP sync%s %s: %d IPs, %d new, %d exist (%d to update), %d conflicts", " (dry run)" if dry_run else "",
+             target["device"], s["total"], s["new"], s["exists"], s["to_update"], s["conflict"])
+    log.info("  VRF: %s", ", ".join(f"{k} {v}" for k, v in s["by_vrf"].items()) or "-")
+    if dry_run:
+        primary = f"primary IP {target['primary_ip'] or 'unknown'}" \
+            + (f" {target['primary_ip_note']}" if target["primary_ip_note"] else "")
+        if not target["exists"]:
+            log.info("  would create the VIP device %s, %s", target["device"], primary)
+        if target["interfaces_to_create"]:
+            log.info("  would create on it: %s", ", ".join(target["interfaces_to_create"]))
+    for w in plan["warnings"]:
+        log.warning("  %s", w)
+    if s["not_on_every_member"]:
+        log.info("  %d reported by one member only", s["not_on_every_member"])
+    conflicts = [i for i in plan["items"] if i["status"] == "conflict"]
+    for i in conflicts[:_LOG_CONFLICTS]:
+        log.warning("  conflict %s %s: %s", i["address"], i["interface"], i["reason"])
+    if len(conflicts) > _LOG_CONFLICTS:
+        log.warning("  ... and %d more conflicts, see /ip-sync", len(conflicts) - _LOG_CONFLICTS)
+    if plan["not_in_netdisco"]:
+        log.info("  %d on %s that Netdisco no longer reports (kept): %s", len(plan["not_in_netdisco"]),
+                 target["device"], ", ".join(o["address"] for o in plan["not_in_netdisco"][:_LOG_CONFLICTS]))
+
+
+def sync_ips(
+    nb: NetboxClient, nd: NetdiscoClient, device, cfg: Optional[dict], vip_mode: str,
+    resolver: Optional[Resolver] = None, dry_run: bool = False,
+    source_cf: Optional[str] = None, source_value: str = "netdisco", log=log,
+) -> dict:
+    """
+    The ip_sync step of a device's sync: {} when no rule matches, else the
+    plan's summary and, unless this or the config is a dry run, what was
+    written. Never raises: the rest of the sync doesn't depend on it.
+    """
+    cfg = cfg or {}
+    if rule_for(device, cfg.get("rules") or []) is None:
+        return {}
+    dry_run = dry_run or bool(cfg.get("dry_run", True))
+    try:
+        if vip_mode != "threenode":
+            # soft/hard would strip or delete the VIP device again on the next sync
+            log.warning("IP sync: profile threenode needs sync.vip_mode threenode for this vendor (is %r)", vip_mode)
+            dry_run = True
+        # the members sync side by side and share the VIP device
+        with _device_lock(f"ip_sync:{_vip_device(nb, device.name)[0].lower()}"):
+            plan, ctx = _plan(nb, nd, device, cfg["rules"], resolver)
+            _log_plan(plan, dry_run, log)
+            out = {"dry_run": dry_run, "summary": plan["summary"]}
+            if not dry_run:
+                out["written"] = _apply(nb, device, plan, ctx, resolver, cfg.get("copy_custom_fields"),
+                                        source_cf, source_value, log)
+            return out
+    except Exception as exc:
+        log.warning("IP sync skipped: %s", exc)
+        return {"dry_run": dry_run, "error": str(exc)}

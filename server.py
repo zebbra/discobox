@@ -261,7 +261,7 @@ _LIBRARY_OVERLAY: Optional[str] = _S.library.overlay
 _LIBRARY_ROLES:   list          = list(_S.library.roles)
 _REFRESH_IP_DOMAINS: list       = list(_S.refresh_ip.domains)
 _REFRESH_IP_EXCLUDE_ROLES: list = list(_S.refresh_ip.exclude_roles)
-_IP_SYNC_RULES: list            = _S.ip_sync.model_dump()["rules"]
+_IP_SYNC: dict                  = _S.ip_sync.model_dump()
 _SYNC_IP_RESOLVER = Resolver(_REFRESH_IP_DOMAINS)   # DNS only: HA member address on its VIP
 _REBUILD_MAX_DEVICES: int        = _S.rebuild.max_devices
 _REBUILD_MAX_DELETE_PERCENT: Optional[int] = _S.rebuild.max_delete_percent
@@ -1134,6 +1134,7 @@ def _run_sync(host: str, sync_mac: bool, sync_ip: bool, sync_modules: bool, sync
             interface_defaults=_INTERFACE_DEFAULTS,
             platforms=_PLATFORMS,
             fabric=_FABRIC,
+            ip_sync=_IP_SYNC,
             inventory_roles=_INVENTORY_ROLES,
             skip_tags=_SYNC_SKIP_TAGS,
         )
@@ -1388,6 +1389,7 @@ def _rebuild_device(host: str, dry_run: bool, max_delete_percent: Optional[int] 
             interface_defaults=_INTERFACE_DEFAULTS,
             platforms=_PLATFORMS,
             fabric=_FABRIC,
+            ip_sync=_IP_SYNC,
             inventory_roles=_INVENTORY_ROLES,
             skip_tags=_SYNC_SKIP_TAGS,
             prune=True, dry_run=dry_run,
@@ -2199,7 +2201,7 @@ def ip_sync_plan(
     device: Annotated[str, Query(description="Netbox device name or id (either member of an HA pair)")],
 ) -> dict:
     """
-    The dry run of ip_sync: every address on the rule's interfaces as `new`,
+    The full list of what the ip_sync step of a sync does: every address on the rule's interfaces as `new`,
     `exists` (with the `changes` a write would make) or `conflict` (with the
     reason; never touched). Nothing is written.
     """
@@ -2208,7 +2210,7 @@ def ip_sync_plan(
     if dev is None:
         raise HTTPException(404, f"{device!r} is no (unique) Netbox device")
     try:
-        return plan_ips(nb, _get_netdisco_client(), dev, _IP_SYNC_RULES)
+        return plan_ips(nb, _get_netdisco_client(), dev, _IP_SYNC["rules"], _SYNC_IP_RESOLVER)
     except IpSyncError as exc:
         raise HTTPException(422, str(exc))
     except Exception as exc:

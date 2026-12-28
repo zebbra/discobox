@@ -78,7 +78,7 @@ Vendor and model come from the Netbox DeviceType: a device with a placeholder ty
 
 ## IP sync rules
 
-`ip_sync.rules` pick devices whose interface IPs belong in Netbox even with `sync.no_ip: true`. So far this is a dry run: `GET /ip-sync?device=<name>` returns the plan, no sync writes from it.
+`ip_sync.rules` pick devices whose interface IPs belong in Netbox even with `sync.no_ip: true`. They run in every sync of a matching device. With `dry_run: true` (default) the sync only logs what it would do; `GET /ip-sync?device=<name>` lists every address and never writes.
 
 ```yaml
 ip_sync:
@@ -94,7 +94,7 @@ ip_sync:
 ```
 
 - `interfaces` is a regex on the Netdisco port name. Addresses on other ports are only listed (`other_interfaces`).
-- `profile: threenode` is for the floating IPs of an HA pair: they belong on the same-named interface of the cluster's VIP device (`web0001p0h`). Both members are read, so either one can be asked for.
+- `profile: threenode` is for the floating IPs of an HA pair: they belong on the same-named interface of the cluster's VIP device (`web0001p0h`). Both members are read, so either one can be asked for. A missing VIP device is created with the member's role, site, tenant, status and type, the custom fields in `copy_custom_fields`, and its primary IP from DNS; the next sync adds it to the Virtual Chassis, which takes its name. Needs `vip_mode: threenode` for the vendor.
 - `vrf: prefix` takes the VRF of the most specific Netbox prefix holding the address.
 - `dns_name: true` fills an empty `dns_name` from the PTR.
 

@@ -144,9 +144,11 @@ refresh_ip:                 # /refresh-ip: primary IPv4 of a Netbox device from 
                             # with dry_run=false: named by device= → error, matched by a
                             # filter → left out and counted as excluded
 
-ip_sync:                    # interface IPs by rule, whatever sync.no_ip says. Dry run only: GET
-                            # /ip-sync?device=<name> shows the plan, no sync writes from it yet
-  dry_run: true
+ip_sync:                    # interface IPs by rule, whatever sync.no_ip says; part of every
+                            # sync. GET /ip-sync?device=<name> lists every address, never writes
+  dry_run: true             # only log what would change
+  copy_custom_fields: []    # device custom fields a VIP device discobox creates takes over from
+                            # the member, e.g. [service_team]
   rules: []                 # first match wins, e.g.
   #   - name: web cluster
   #     match: {name: 'web0001p[12]h\..*'}   # Netbox device paths, regex, all must match

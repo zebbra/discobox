@@ -400,7 +400,7 @@ _DEVICE_LOCKS_GUARD = threading.Lock()
 DEVICE_LOCK_WAIT_S = 900
 
 
-def _device_lock(device_id: int) -> threading.Lock:
+def _device_lock(device_id: int | str) -> threading.Lock:
     with _DEVICE_LOCKS_GUARD:
         return _DEVICE_LOCKS.setdefault(device_id, threading.Lock())
 

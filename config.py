@@ -296,7 +296,8 @@ class IpRule(_Section):
 
 
 class IpSync(_Section):
-    dry_run: Literal[True] = True     # only the plan (/ip-sync) exists: writing isn't implemented
+    dry_run: bool = True              # only log what would change
+    copy_custom_fields: StrList = []  # device custom fields a created VIP device takes over from the member
     rules: list[IpRule] = []          # first match wins; no match = sync.no_ip decides as before
 
 

@@ -30,7 +30,7 @@ The main `discobox.yaml` sections:
 | `custom_fields`, `cabling` | Custom field names discobox writes and reads; null disables one. Cable scope and ownership, see [Cables](netbox-mapping.md#cables) |
 | `types`, `library` | DeviceType resolution (aliases, `create_missing`) and devicetype-library enrichment |
 | `refresh_ip` | DNS suffixes (`domains`) and role blacklist (`exclude_roles`, default `lwapp-ap`) for `/refresh-ip` |
-| `ip_sync` | Interface IPs by rule (`match`, `interfaces`, `profile`, `vrf`, `dns_name`), independent of `sync.no_ip`; dry run only, see [IP sync rules](device-rules.md#ip-sync-rules) |
+| `ip_sync` | Interface IPs by rule (`match`, `interfaces`, `profile`, `vrf`, `dns_name`), independent of `sync.no_ip`; `dry_run` by default, see [IP sync rules](device-rules.md#ip-sync-rules) |
 | `rebuild` | Limits of the bulk rebuild `/rebuild/all`: devices per run (`max_devices`, 20) and the delete brake (`max_delete_percent`, 50; `null` = off) |
 | `aps` | WLC access point pass |
 | `reconcile`, `auto_create` | Device selection for the gaps job (`roles`, `statuses`, `exclude` rules, `require_auth_tag`), the `liveness` gate, `expire` (delete gone devices from Netdisco, see [Expire](operations.md#expire)), discover-missing limits, auto-created devices; see [Device rules](device-rules.md#reconcile-exclude) |

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ipaddress
+import logging
 import os
 import sys
 from types import SimpleNamespace as NS
@@ -12,7 +13,7 @@ import requests
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from config import ConfigError, parse_settings  # noqa: E402
-from discobox.ip_sync import IpSyncError, plan_ips  # noqa: E402
+from discobox.ip_sync import IpSyncError, plan_ips, sync_ips  # noqa: E402
 
 RULE = {"name": "web", "match": {"name": r"web0001p[12]h\..*"}, "interfaces": "port1-V100|port2-V200",
         "profile": "threenode", "dns_name": True}
@@ -102,7 +103,8 @@ def test_new_ips_merged_over_both_members() -> None:
     assert (item["status"], item["vrf"], item["prefix"], item["dns_name"]) == \
         ("new", "vrf-a", "198.51.100.0/24", "app.example.net")
     assert item["seen_on"] == [D1.name, D2.name]
-    assert plan["target"] == {"device": D0.name, "exists": True, "interfaces_to_create": ["port2-V200"]}
+    assert plan["target"] == {"device": D0.name, "exists": True, "interfaces_to_create": ["port2-V200"],
+                              "primary_ip": None, "primary_ip_note": None}
     assert plan["other_interfaces"] == {"ha1": ["10.9.9.1"]}
     assert plan["summary"]["new"] == 2 and plan["summary"]["not_on_every_member"] == 0
 
@@ -110,7 +112,7 @@ def test_new_ips_merged_over_both_members() -> None:
 def test_missing_vip_device_still_plans() -> None:
     plan = plan_ips(FakeNb(devices=(D1, D2)), FakeNd([_row("198.51.100.10")]), D1, _rules())
     assert plan["target"]["exists"] is False and plan["target"]["device"] == D0.name
-    assert plan["summary"]["new"] == 1 and "not in Netbox" in plan["warnings"][0]
+    assert plan["summary"]["new"] == 1 and plan["target"]["interfaces_to_create"] == ["port1-V100"]
 
 
 @pytest.mark.parametrize("prefixes, vrf, reason", [
@@ -177,5 +179,92 @@ def test_no_rule_and_config() -> None:
     for bad in ({"interfaces": "("}, {"profile": "vrrp"}, {"vrf": "netdisco"}):
         with pytest.raises(ConfigError):
             _rules(**bad)
-    with pytest.raises(ConfigError):
-        parse_settings({"ip_sync": {"dry_run": False}})
+    assert parse_settings({}).ip_sync.dry_run is True
+
+
+class Recorder(ReadOnly):
+    def __init__(self, fn, made, kind, refuse=()):
+        super().__init__(fn)
+        self.made, self.kind, self.refuse = made, kind, refuse
+
+    def create(self, *args, **kw):
+        rows = args[0] if args and isinstance(args[0], list) else [args[0] if args else kw]
+        if any(r.get("address") in self.refuse for r in rows):
+            raise RuntimeError("refused")
+        for r in rows:
+            self.made.append((self.kind, r))
+        rec = NS(id=100 + len(self.made), primary_ip4=None, **{k: v for k, v in rows[0].items() if k == "name"})
+        rec.update = lambda patch: self.made.append((f"{self.kind}-update", patch))
+        return rec
+
+
+def _member():
+    return NS(id=1, name=D1.name, primary_ip4=D1.primary_ip4, device_type=NS(id=7), role=NS(id=8), site=NS(id=9),
+              status=NS(value="active"), tenant=None,
+              custom_fields={"source": "netdisco", "team": {"id": 4, "name": "web"}, "os_version": "1"})
+
+
+def _run(ips=(), devices=(D1, D2), rows=None, refuse=(), dry_run=False, vip_mode="threenode", resolver=None, **kw):
+    nb, made = FakeNb(devices=devices, ips=ips), []
+    nb.cf_on = lambda name, kind: True
+    nb.nb.dcim.devices = Recorder(nb.nb.dcim.devices.filter, made, "device")
+    nb.nb.dcim.interfaces = Recorder(nb.nb.dcim.interfaces.filter, made, "iface")
+    nb.nb.ipam.ip_addresses = Recorder(nb.nb.ipam.ip_addresses.filter, made, "ip", refuse)
+    cfg = {"dry_run": dry_run, "rules": _rules(), "copy_custom_fields": ["team"]}
+    rows = rows or [_row("198.51.100.10", dns="app.example.net"), _row("198.51.100.11")]
+    out = sync_ips(nb, FakeNd(rows), _member(), cfg, vip_mode, resolver=resolver, source_cf="source", **kw)
+    return out, made
+
+
+def test_sync_creates_vip_device_interface_and_ips() -> None:
+    out, made = _run()
+    assert out["written"] == {"created": 2, "updated": 0, "error": 0}
+    kinds = [k for k, _ in made]
+    assert kinds == ["device", "device-update", "iface", "ip", "ip"]
+    assert made[0][1]["name"] == D0.name and made[0][1]["site"] == 9
+    assert made[1][1] == {"custom_fields": {"team": 4}}
+    first = made[3][1]
+    assert (first["address"], first["vrf"], first["dns_name"], first["role"]) == \
+        ("198.51.100.10/32", 1, "app.example.net", "vip")
+    assert first["assigned_object_id"] == 103 and first["custom_fields"] == {"source": "netdisco"}
+
+
+@pytest.mark.parametrize("kw", [{"dry_run": True}, {"vip_mode": "soft"}])
+def test_sync_dry_run_only_logs(kw, caplog) -> None:
+    caplog.set_level(logging.INFO)
+    foreign = _ip(5, "198.51.100.11/32", vrf=VRF_B)
+    out, made = _run(ips=[foreign], **kw)
+    assert made == [] and out["dry_run"] is True and "written" not in out
+    assert "2 IPs, 1 new, 0 exist (0 to update), 1 conflicts" in caplog.text
+    assert f"would create the VIP device {D0.name}" in caplog.text
+    assert "conflict 198.51.100.11/32 port1-V100: exists in another VRF: vrf-b" in caplog.text
+
+
+def test_sync_updates_in_place_and_leaves_conflicts() -> None:
+    patches = []
+    free, foreign = _ip(5, "198.51.100.10/32"), _ip(6, "198.51.100.11/32", dev=D1, iface="port1-V100")
+    free.update, foreign.update = patches.append, lambda p: pytest.fail("conflict written")
+    out, made = _run(ips=[free, foreign], devices=(D1, D2, D0))
+    assert out["written"] == {"created": 0, "updated": 1, "error": 0}
+    assert [k for k, _ in made] == ["iface"]
+    assert patches == [{"assigned_object_type": "dcim.interface", "assigned_object_id": 101, "dns_name": "app.example.net"}]
+
+
+def test_one_refused_ip_does_not_stop_the_others() -> None:
+    out, _ = _run(refuse=("198.51.100.10/32",))
+    assert out["written"] == {"created": 1, "updated": 0, "error": 1}
+
+
+def test_primary_ip_from_dns() -> None:
+    resolver = NS(resolve=lambda name: ("203.0.113.5", "dns", name))
+    out, made = _run(resolver=resolver)
+    assert out["written"]["error"] == 0
+    assert made[-1][0] == "device-update" and "primary_ip4" in made[-1][1]
+    assert any(k == "ip" and r["address"].startswith("203.0.113.5/") for k, r in made)
+
+
+def test_sync_without_rule_or_with_broken_netdisco() -> None:
+    assert sync_ips(None, None, _dev(9, "sw1"), {"dry_run": True, "rules": _rules()}, "off") == {}
+    gone = requests.HTTPError("404", response=NS(status_code=404))
+    out = sync_ips(FakeNb(), FakeNd(gone), D1, {"dry_run": True, "rules": _rules()}, "threenode")
+    assert "404" in out["error"]
