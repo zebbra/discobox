@@ -22,7 +22,7 @@ from .ha import _create_ha_peer, _ha_node_info
 from .netbox import NetboxClient
 from .netdisco import NetdiscoClient
 from .refresh_ip import Resolver, _host, refresh_primary_ip
-from .util import _device_lock, _reraise_if_gateway_error, device_matches
+from .util import PORT_BLACKLIST_PREFIXES, _device_lock, _reraise_if_gateway_error, device_matches
 
 log = logging.getLogger("discobox.ip_sync")
 
@@ -119,7 +119,7 @@ def _collect(nd, members: list, pattern: re.Pattern, warnings: list) -> tuple[di
             except ValueError:
                 warnings.append(f"{member.name}: invalid address {row.get('alias')!r} on {port}")
                 continue
-            if not pattern.fullmatch(port):
+            if not port or port.lower().startswith(PORT_BLACKLIST_PREFIXES) or not pattern.fullmatch(port):
                 ips = other.setdefault(port or "(no port)", [])
                 if str(host) not in ips:
                     ips.append(str(host))
@@ -245,6 +245,12 @@ def _plan(nb, nd, device, rules, resolver) -> tuple[dict, dict]:
     read = [m for m in member_report if m["ips"] is not None]
     if not read:
         raise IpSyncError("; ".join(warnings))
+    nets = [ipaddress.ip_network(n) for n in rule.get("ignore") or []]
+    ignored = [h for h in found if h.is_loopback or h.is_link_local or any(h in n for n in nets)]
+    reported = set(found)
+    for h in ignored:
+        del found[h]
+
     existing = _existing(nb, list(found))
     vrfs = PrefixVrf(nb)
     items: list[dict] = []
@@ -270,12 +276,15 @@ def _plan(nb, nd, device, rules, resolver) -> tuple[dict, dict]:
         if vrf:
             item["vrf"], item["prefix"] = vrf["name"], vrf["prefix"]
             vrf_ids[item["address"]] = vrf["id"]
-        _classify(item, existing.get(host, []), vrf, reason, target)
+        if len(read) > 1 and len(data["seen_on"]) == 1:
+            item.update(status="member_only", reason=f"only on {data['seen_on'][0]}: its own, not the cluster's")
+        else:
+            _classify(item, existing.get(host, []), vrf, reason, target)
         items.append(item)
 
     stale = []
     have = {} if target is None else {i.name.lower(): i for i in nb.nb.dcim.interfaces.filter(device_id=target.id)}
-    wanted = {i["interface"].lower(): i["interface"] for i in items if i["status"] != "conflict"}
+    wanted = {i["interface"].lower(): i["interface"] for i in items if i["status"] in ("new", "exists")}
     missing_ifaces = sorted(name for low, name in wanted.items() if low not in have)
     primary = _host(getattr(getattr(target, "primary_ip4", None), "address", None)) or None
     primary_note = None
@@ -289,16 +298,16 @@ def _plan(nb, nd, device, rules, resolver) -> tuple[dict, dict]:
                 if held.get("device_id") != target.id:     # for a VC master Netbox lists the members' too
                     continue
                 iface = held.get("interface")
-                if iface and pattern.fullmatch(iface) and ipaddress.ip_address(_host(obj.address)) not in found:
+                if iface and pattern.fullmatch(iface) and ipaddress.ip_address(_host(obj.address)) not in reported:
                     stale.append({"id": obj.id, "address": str(obj.address), "interface": iface})
 
     status = Counter(i["status"] for i in items)
     summary = {
         "total": len(items),
-        **{s: status[s] for s in ("new", "exists", "conflict")},
+        **{s: status[s] for s in ("new", "exists", "conflict", "member_only")},
+        "ignored": len(ignored),
         "to_update": sum(bool(i.get("changes")) for i in items),
         "not_in_netdisco": len(stale),
-        "not_on_every_member": sum(len(i["seen_on"]) < len(read) for i in items),
         "without_dns_name": sum(not i["dns_name"] for i in items),
         "by_interface": dict(Counter(i["interface"] for i in items)),
         "by_vrf": dict(Counter(i["vrf"] or "unknown" for i in items)),
@@ -308,7 +317,7 @@ def _plan(nb, nd, device, rules, resolver) -> tuple[dict, dict]:
         "dry_run": True, "device": device.name, "rule": rule.get("name") or None, "profile": rule["profile"],
         "target": {"device": target_name, "exists": target is not None, "interfaces_to_create": missing_ifaces,
                    "primary_ip": primary, "primary_ip_note": primary_note},
-        "members": member_report, "summary": summary, "warnings": warnings,
+        "complete": len(read) == len(members) == 2, "members": member_report, "summary": summary, "warnings": warnings,
         "items": items, "not_in_netdisco": stale, "other_interfaces": other,
     }
     objects = {o.id: o for objs in existing.values() for o in objs}
@@ -406,7 +415,13 @@ def _log_plan(plan: dict, dry_run: bool, log) -> None:
     s, target = plan["summary"], plan["target"]
     log.info("IP sync%s %s: %d IPs, %d new, %d exist (%d to update), %d conflicts", " (dry run)" if dry_run else "",
              target["device"], s["total"], s["new"], s["exists"], s["to_update"], s["conflict"])
-    log.info("  VRF: %s", ", ".join(f"{k} {v}" for k, v in s["by_vrf"].items()) or "-")
+    by_vrf: dict = {}
+    for i in plan["items"]:
+        if i["status"] in ("new", "exists"):
+            by_vrf.setdefault(i["vrf"], []).append(i["address"])
+    log.info("  VRF: %s", ", ".join(
+        f"{vrf} {len(ips)}" + (f" ({', '.join(ips)})" if len(ips) <= 3 and len(by_vrf) > 1 else "")
+        for vrf, ips in sorted(by_vrf.items(), key=lambda kv: -len(kv[1]))) or "-")
     if dry_run:
         primary = f"primary IP {target['primary_ip'] or 'unknown'}" \
             + (f" {target['primary_ip_note']}" if target["primary_ip_note"] else "")
@@ -416,8 +431,12 @@ def _log_plan(plan: dict, dry_run: bool, log) -> None:
             log.info("  would create on it: %s", ", ".join(target["interfaces_to_create"]))
     for w in plan["warnings"]:
         log.warning("  %s", w)
-    if s["not_on_every_member"]:
-        log.info("  %d reported by one member only", s["not_on_every_member"])
+    if s["ignored"]:
+        log.info("  %d ignored (rule's ignore, loopback, link-local)", s["ignored"])
+    single = [i for i in plan["items"] if i["status"] == "member_only"]
+    if single:
+        log.info("  %d left out, on one member only: %s", len(single),
+                 ", ".join(f"{i['address']} {i['interface']}" for i in single[:_LOG_CONFLICTS]))
     conflicts = [i for i in plan["items"] if i["status"] == "conflict"]
     for i in conflicts[:_LOG_CONFLICTS]:
         log.warning("  conflict %s %s: %s", i["address"], i["interface"], i["reason"])
@@ -454,7 +473,10 @@ def sync_ips(
             plan, ctx = _plan(nb, nd, device, cfg["rules"], resolver)
             _log_plan(plan, dry_run, log)
             out = {"dry_run": dry_run, "summary": plan["summary"]}
-            if not dry_run:
+            if not dry_run and not plan["complete"]:
+                # with one member only, its own addresses can't be told from the cluster's
+                log.warning("  not both members could be read: nothing written")
+            elif not dry_run:
                 out["written"] = _apply(nb, device, plan, ctx, resolver, cfg.get("copy_custom_fields"),
                                         source_cf, source_value, log)
             return out

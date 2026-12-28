@@ -106,7 +106,7 @@ def test_new_ips_merged_over_both_members() -> None:
     assert plan["target"] == {"device": D0.name, "exists": True, "interfaces_to_create": ["port2-V200"],
                               "primary_ip": None, "primary_ip_note": None}
     assert plan["other_interfaces"] == {"ha1": ["10.9.9.1"]}
-    assert plan["summary"]["new"] == 2 and plan["summary"]["not_on_every_member"] == 0
+    assert plan["summary"]["new"] == 2
 
 
 def test_missing_vip_device_still_plans() -> None:
@@ -158,7 +158,7 @@ def test_members_disagree() -> None:
     first, second = plan["items"]
     assert first["status"] == "conflict" and "more than one interface" in first["reason"]
     assert first["dns_name"] is None and "different PTRs" in first["notes"][0]
-    assert second["status"] == "new" and plan["summary"]["not_on_every_member"] == 1
+    assert second["status"] == "member_only" and plan["summary"]["member_only"] == 1
 
 
 def test_not_in_netdisco_only_when_both_members_were_read() -> None:
@@ -176,7 +176,7 @@ def test_not_in_netdisco_only_when_both_members_were_read() -> None:
 def test_no_rule_and_config() -> None:
     with pytest.raises(IpSyncError, match="no ip_sync rule"):
         plan_ips(FakeNb(), FakeNd([]), D1, _rules(match={"name": "x"}))
-    for bad in ({"interfaces": "("}, {"profile": "vrrp"}, {"vrf": "netdisco"}):
+    for bad in ({"interfaces": "("}, {"ignore": ["240.0.0.0/99"]}, {"profile": "vrrp"}, {"vrf": "netdisco"}):
         with pytest.raises(ConfigError):
             _rules(**bad)
     assert parse_settings({}).ip_sync.dry_run is True
@@ -205,7 +205,7 @@ def _member():
 
 
 def _run(ips=(), devices=(D1, D2), rows=None, refuse=(), dry_run=False, vip_mode="threenode", resolver=None,
-         rule=None, forced=False, **kw):
+         rule=None, forced=False, rows2=None, **kw):
     nb, made = FakeNb(devices=devices, ips=ips), []
     nb.cf_on = lambda name, kind: True
     nb.nb.dcim.devices = Recorder(nb.nb.dcim.devices.filter, made, "device")
@@ -213,7 +213,7 @@ def _run(ips=(), devices=(D1, D2), rows=None, refuse=(), dry_run=False, vip_mode
     nb.nb.ipam.ip_addresses = Recorder(nb.nb.ipam.ip_addresses.filter, made, "ip", refuse)
     cfg = {"dry_run": dry_run, "rules": _rules(**(rule or {})), "copy_custom_fields": ["team"]}
     rows = rows or [_row("198.51.100.10", dns="app.example.net"), _row("198.51.100.11")]
-    out = sync_ips(nb, FakeNd(rows), _member(), cfg, vip_mode, resolver=resolver, dry_run=forced,
+    out = sync_ips(nb, FakeNd(rows, rows2), _member(), cfg, vip_mode, resolver=resolver, dry_run=forced,
                    source_cf="source", **kw)
     return out, made
 
@@ -280,3 +280,28 @@ def test_sync_without_rule_or_with_broken_netdisco() -> None:
     gone = requests.HTTPError("404", response=NS(status_code=404))
     out = sync_ips(FakeNb(), FakeNd(gone), D1, {"dry_run": True, "rules": _rules()}, "threenode")
     assert "404" in out["error"]
+
+
+def test_every_interface_leaves_out_member_own_and_ignored(caplog) -> None:
+    caplog.set_level(logging.INFO)
+    shared = [_row("198.51.100.10"), _row("198.51.100.20", "port9"), _row("240.1.2.3"), _row("169.254.1.1", "ha"),
+              _row("198.51.100.30", None)]
+    rule = {"interfaces": ".*", "ignore": ["240.0.0.0/4"]}
+    out, made = _run(rule=rule, rows=[*shared, _row("198.51.100.41", "mgmt")], rows2=[*shared, _row("198.51.100.42", "mgmt")])
+    assert [r["address"] for k, r in made if k == "ip"] == ["198.51.100.10/32", "198.51.100.20/32"]
+    assert [r["name"] for k, r in made if k == "iface"] == ["port1-V100", "port9"]
+    assert out["summary"]["member_only"] == 2 and out["summary"]["ignored"] == 2
+    assert "2 left out, on one member only: 198.51.100.41/32 mgmt" in caplog.text
+
+
+def test_nothing_written_with_one_member_unread() -> None:
+    out, made = _run(rows2=requests.HTTPError("404", response=NS(status_code=404)))
+    assert made == [] and "written" not in out
+
+
+def test_rare_vrf_is_named_in_the_log(caplog) -> None:
+    caplog.set_level(logging.INFO)
+    nb = FakeNb(prefixes=(("198.51.100.0/24", VRF_A), ("203.0.113.0/24", VRF_B)))
+    rows = [_row(f"198.51.100.{i}") for i in range(10, 15)] + [_row("203.0.113.9")]
+    sync_ips(nb, FakeNd(rows), D1, {"dry_run": True, "rules": _rules()}, "threenode")
+    assert "VRF: vrf-a 5, vrf-b 1 (203.0.113.9/32)" in caplog.text

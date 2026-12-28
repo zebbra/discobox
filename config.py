@@ -15,6 +15,7 @@ takes the default, null or "" turns the feature off.
 """
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 from typing import Annotated, Any, Literal, Optional, Union
@@ -285,11 +286,22 @@ def _pattern_str(value: Any) -> Any:
     return value
 
 
+def _networks(value: Any) -> Any:
+    out = []
+    for net in _str_list(value):
+        try:
+            out.append(str(ipaddress.ip_network(net)))
+        except ValueError as exc:
+            raise ValueError(f"invalid network {net!r}: {exc}") from None
+    return out
+
+
 class IpRule(_Section):
     name: str = ""
     match: Annotated[dict[str, str], BeforeValidator(_match_patterns)]
                                       # dotted Netbox device path → regex (fullmatch, case-insensitive)
-    interfaces: Annotated[str, BeforeValidator(_pattern_str)]     # regex on the Netdisco port name
+    interfaces: Annotated[str, BeforeValidator(_pattern_str)] = ".*"   # regex on the Netdisco port name
+    ignore: Annotated[list[str], BeforeValidator(_networks)] = []      # networks whose addresses are left out
     profile: Literal["threenode"]     # where the IPs belong: the HA pair's VIP device (p0h)
     vrf: Literal["prefix"] = "prefix"    # VRF of the most specific Netbox prefix
     dry_run: Optional[bool] = None    # None = ip_sync.dry_run

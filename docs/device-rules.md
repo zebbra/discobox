@@ -93,8 +93,9 @@ ip_sync:
       dns_name: true
 ```
 
-- `interfaces` is a regex on the Netdisco port name. Addresses on other ports are only listed (`other_interfaces`).
-- `profile: threenode` is for the floating IPs of an HA pair: they belong on the same-named interface of the cluster's VIP device (`web0001p0h`). Both members are read, so either one can be asked for. A missing VIP device is created with the member's role, site, tenant, status and type, the custom fields in `copy_custom_fields`, and its primary IP from DNS; the next sync adds it to the Virtual Chassis, which takes its name. Needs `vip_mode: threenode` for the vendor.
+- `interfaces` is a regex on the Netdisco port name (default: every port). Addresses on other ports are only listed (`other_interfaces`).
+- `ignore` lists networks whose addresses are left out, e.g. `[240.0.0.0/4]`; loopback and link-local always are.
+- `profile: threenode` is for the floating IPs of an HA pair: they belong on the same-named interface of the cluster's VIP device (`web0001p0h`). Both members are read, so either one can be asked for; an address only one of them reports is its own and left out (`member_only`), and nothing is written unless both could be read. A missing VIP device is created with the member's role, site, tenant, status and type, the custom fields in `copy_custom_fields`, and its primary IP from DNS; the next sync adds it to the Virtual Chassis, which takes its name. Needs `vip_mode: threenode` for the vendor.
 - `vrf: prefix` takes the VRF of the most specific Netbox prefix holding the address.
 - `dns_name: true` fills an empty `dns_name` from the PTR.
 
