@@ -144,6 +144,17 @@ refresh_ip:                 # /refresh-ip: primary IPv4 of a Netbox device from 
                             # with dry_run=false: named by device= → error, matched by a
                             # filter → left out and counted as excluded
 
+ip_sync:                    # interface IPs by rule, whatever sync.no_ip says. Dry run only: GET
+                            # /ip-sync?device=<name> shows the plan, no sync writes from it yet
+  dry_run: true
+  rules: []                 # first match wins, e.g.
+  #   - name: web cluster
+  #     match: {name: 'web0001p[12]h\..*'}   # Netbox device paths, regex, all must match
+  #     interfaces: 'port1-V100|port2-V200'  # regex on the port name; other ports are left out
+  #     profile: threenode  # floating IPs go on the same-named interface of the VIP device (p0h)
+  #     vrf: prefix         # VRF of the most specific Netbox prefix; none or ambiguous = conflict
+  #     dns_name: true      # PTR (from Netdisco) → dns_name, only where empty
+
 rebuild:                    # /rebuild/all: bulk rebuild, one device after the other
   max_devices: 20           # devices per run (about an hour); the rest of a larger selection
                             # is counted as over_limit, not queued

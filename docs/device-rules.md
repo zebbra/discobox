@@ -1,6 +1,6 @@
 # Device rules
 
-`interface_defaults` and `reconcile.exclude` select Netbox devices with the same `match` rules.
+`interface_defaults`, `reconcile.exclude` and `ip_sync` select Netbox devices with the same `match` rules.
 
 ## Match syntax
 
@@ -75,3 +75,27 @@ reconcile:
 ```
 
 Vendor and model come from the Netbox DeviceType: a device with a placeholder type may not match a model rule, so a name rule is the safer choice there. A debug log line names the rule that excluded a device.
+
+## IP sync rules
+
+`ip_sync.rules` pick devices whose interface IPs belong in Netbox even with `sync.no_ip: true`. So far this is a dry run: `GET /ip-sync?device=<name>` returns the plan, no sync writes from it.
+
+```yaml
+ip_sync:
+  dry_run: true
+  rules:
+    - name: web cluster
+      match:
+        name: 'web0001p[12]h\..*'
+      interfaces: 'port1-V100|port2-V200'
+      profile: threenode
+      vrf: prefix
+      dns_name: true
+```
+
+- `interfaces` is a regex on the Netdisco port name. Addresses on other ports are only listed (`other_interfaces`).
+- `profile: threenode` is for the floating IPs of an HA pair: they belong on the same-named interface of the cluster's VIP device (`web0001p0h`). Both members are read, so either one can be asked for.
+- `vrf: prefix` takes the VRF of the most specific Netbox prefix holding the address.
+- `dns_name: true` fills an empty `dns_name` from the PTR.
+
+Each address is `new`, `exists` (`changes` lists what a write would fill in) or `conflict`, which is never touched: no prefix, the same prefix in several VRFs, the address in another VRF or assigned elsewhere, or members that disagree on interface or mask. Addresses on the VIP device that no member reports any more are listed under `not_in_netdisco`.

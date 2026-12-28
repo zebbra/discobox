@@ -275,6 +275,31 @@ class Fabric(_Section):
     clusters: dict[str, str] = {}     # Netdisco custom_fields.APIC (IP) → NetBox cluster name of that fabric
 
 
+def _pattern_str(value: Any) -> Any:
+    if not isinstance(value, str) or not value:
+        raise ValueError("needs a pattern")
+    try:
+        re.compile(value)
+    except re.error as exc:
+        raise ValueError(f"invalid pattern {value!r}: {exc}") from None
+    return value
+
+
+class IpRule(_Section):
+    name: str = ""
+    match: Annotated[dict[str, str], BeforeValidator(_match_patterns)]
+                                      # dotted Netbox device path → regex (fullmatch, case-insensitive)
+    interfaces: Annotated[str, BeforeValidator(_pattern_str)]     # regex on the Netdisco port name
+    profile: Literal["threenode"]     # where the IPs belong: the HA pair's VIP device (p0h)
+    vrf: Literal["prefix"] = "prefix"    # VRF of the most specific Netbox prefix
+    dns_name: bool = False            # PTR → dns_name, only where empty
+
+
+class IpSync(_Section):
+    dry_run: Literal[True] = True     # only the plan (/ip-sync) exists: writing isn't implemented
+    rules: list[IpRule] = []          # first match wins; no match = sync.no_ip decides as before
+
+
 InventoryRoleKind = Literal["transceiver", "fan", "power_supply", "stack_cable"]
 
 
@@ -295,6 +320,7 @@ class Settings(_Section):
     interface_defaults: list[InterfaceDefault] = []
     platforms: Platforms = Platforms()
     fabric: Fabric = Fabric()
+    ip_sync: IpSync = IpSync()
     inventory_roles: dict[InventoryRoleKind, str] = {}   # item kind → NetBox inventory item role slug;
                                                          # set on create and on items without a role
 

@@ -21,6 +21,7 @@ Endpoints (see /docs):
   GET      /ip-aliases       Netbox primary IPs Netdisco has as an alias of a device (last gaps run)
   GET      /orphans-braked   Devices whose orphan cleanup the brake holds back (fix: rebuild)
   GET/POST /refresh-ip        Primary IPv4 of Netbox devices from DNS / Netdisco (dry-run unless POST dry_run=false)
+  GET      /ip-sync          What the ip_sync rules would do with a device's interface IPs (read-only)
   GET/POST /types/library    Enrich DeviceTypes from the devicetype-library (dry-run unless POST apply=true)
   GET      /config, /stats, /metrics, /health
 """
@@ -71,6 +72,7 @@ from discobox import (
     sync_device,
     validate_ip,
 )
+from discobox.ip_sync import IpSyncError, plan_ips
 from discobox.refresh_ip import Resolver, refresh_primary_ips
 from jobs import Job, JobRegistry, JobResult
 from metrics import (
@@ -259,6 +261,7 @@ _LIBRARY_OVERLAY: Optional[str] = _S.library.overlay
 _LIBRARY_ROLES:   list          = list(_S.library.roles)
 _REFRESH_IP_DOMAINS: list       = list(_S.refresh_ip.domains)
 _REFRESH_IP_EXCLUDE_ROLES: list = list(_S.refresh_ip.exclude_roles)
+_IP_SYNC_RULES: list            = _S.ip_sync.model_dump()["rules"]
 _SYNC_IP_RESOLVER = Resolver(_REFRESH_IP_DOMAINS)   # DNS only: HA member address on its VIP
 _REBUILD_MAX_DEVICES: int        = _S.rebuild.max_devices
 _REBUILD_MAX_DELETE_PERCENT: Optional[int] = _S.rebuild.max_delete_percent
@@ -2185,6 +2188,32 @@ def refresh_ip(
     except Exception as exc:
         logger.error("refresh-ip failed: %s", exc)
         raise HTTPException(502, f"refresh-ip failed: {exc}")
+
+
+@app.get(
+    "/ip-sync",
+    dependencies=[Depends(require_auth)],
+    summary="What the ip_sync rules would do with a device's interface IPs (read-only)",
+)
+def ip_sync_plan(
+    device: Annotated[str, Query(description="Netbox device name or id (either member of an HA pair)")],
+) -> dict:
+    """
+    The dry run of ip_sync: every address on the rule's interfaces as `new`,
+    `exists` (with the `changes` a write would make) or `conflict` (with the
+    reason; never touched). Nothing is written.
+    """
+    nb = _get_netbox_client()
+    dev = nb.nb.dcim.devices.get(int(device)) if device.isdigit() else _nb_device_for_host(nb, device, None)
+    if dev is None:
+        raise HTTPException(404, f"{device!r} is no (unique) Netbox device")
+    try:
+        return plan_ips(nb, _get_netdisco_client(), dev, _IP_SYNC_RULES)
+    except IpSyncError as exc:
+        raise HTTPException(422, str(exc))
+    except Exception as exc:
+        logger.error("ip-sync failed: %s", exc)
+        raise HTTPException(502, f"ip-sync failed: {exc}")
 
 
 @app.get(
