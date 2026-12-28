@@ -211,7 +211,7 @@ def _vip_device(nb: NetboxClient, member_name: str):
     short = member_name.split(".")[0]
     info = _ha_node_info(short)
     if not info:
-        raise IpSyncError(f"{member_name}: no HA node indicator (p1h/p2h, node1/node2, -1/-2) in the name")
+        raise IpSyncError(f"{member_name}: no HA node indicator (p1h/p2h, node1/node2, -1/-2, c1vi/c2vi) in the name")
     domain = member_name[len(short):]
     for name in dict.fromkeys((info[2] + domain, info[2])):
         hits = list(nb.nb.dcim.devices.filter(name__ie=name))

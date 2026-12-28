@@ -9,6 +9,7 @@ import requests
 
 from .netbox import NetboxClient
 from .refresh_ip import Resolver, refresh_primary_ip
+from .util import _ha_node_match
 
 HA_NOTE_BEGIN = "<!-- discobox:ha -->"
 HA_NOTE_END = "<!-- /discobox:ha -->"
@@ -66,13 +67,16 @@ def _ha_node_info(short: str) -> Optional[tuple[int, str, str]]:
       "fwha0001p1h" → (1, "fwha0001", "fwha0001p0h")
       "fw-node2"      → (2, "fw", "fw-node0")
       "mgmtha0001p1v"  → (1, "mgmtha0001", "mgmtha0001p0v")
+      "web501c1vi"    → (1, "web501c0vi", "web501c0vi")   (web501c1ve is another cluster)
     """
-    m = re.search(r"(p|node|-)([12])([a-z]?)", short, re.IGNORECASE)
+    m = _ha_node_match(short)
     if not m:
         return None
     node_num = int(m.group(2))
     vc_base = (short[: m.start(1)] + short[m.end(3):]).rstrip("-_") or short
     vip_short = short[: m.start(2)] + "0" + short[m.end(2):]
+    if len(m.group(3)) > 1:      # the suffix tells clusters apart: keep it in the name
+        vc_base = vip_short
     return node_num, vc_base, vip_short
 
 

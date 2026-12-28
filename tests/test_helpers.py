@@ -9,6 +9,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -415,6 +416,12 @@ def test_ha_node_info() -> None:
     assert _ha_node_info("gw-1") == (1, "gw", "gw-0")
     # No indicator
     assert _ha_node_info("switch01") is None
+    # c<n> + v/h + i/e: the suffix is part of the cluster's name
+    assert _ha_node_info("web501c1vi") == (1, "web501c0vi", "web501c0vi")
+    assert _ha_node_info("web501c2ve") == (2, "web501c0ve", "web501c0ve")
+    assert _ha_node_info("web001c1hi") == (1, "web001c0hi", "web001c0hi")
+    for other in ("web501c0vi", "web501c3vi", "web501c1", "web501c1vix", "srvc1vi"):
+        assert _ha_node_info(other) is None, other
 
 
 def test_is_own_vip() -> None:
@@ -984,3 +991,14 @@ def test_tunnel_interfaces_blacklisted() -> None:
     for name in ("Tunnel0", "Tunnel100", "tunnel12"):
         assert name.lower().startswith(PORT_BLACKLIST_PREFIXES)
     assert not "TenGigabitEthernet1/1".lower().startswith(PORT_BLACKLIST_PREFIXES)
+
+
+def test_find_ha_partner_c_nodes() -> None:
+    names = ("web501c1vi.example.net", "web501c2vi.example.net", "web501c2ve.example.net", "fw0001p2h.example.net")
+    nb = NetboxClient.__new__(NetboxClient)
+    nb.nb = SimpleNamespace(dcim=SimpleNamespace(devices=SimpleNamespace(
+        filter=lambda name__ie: [SimpleNamespace(name=n) for n in names if n == name__ie])))
+    assert nb.find_ha_partner("web501c1vi.example.net").name == "web501c2vi.example.net"
+    assert nb.find_ha_partner("web501c1ve.example.net").name == "web501c2ve.example.net"
+    assert nb.find_ha_partner("fw0001p1h.example.net").name == "fw0001p2h.example.net"
+    assert nb.find_ha_partner("web501c0vi.example.net") is None

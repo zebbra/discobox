@@ -2,7 +2,6 @@
 
 import ipaddress
 import logging
-import re
 import threading
 from typing import Callable, Optional, Union
 
@@ -17,6 +16,7 @@ from .util import (
     TypeAlias,
     _compile_type_aliases,
     _delete_with_retry,
+    _ha_node_match,
     _merged_custom_fields,
     _mount_read_retries,
     _norm_vendor,
@@ -1038,12 +1038,12 @@ class NetboxClient:
         """
         Find the HA partner device by swapping the node indicator in the hostname.
 
-        Matches patterns like p1h↔p2h, node1↔node2, -1↔-2 near the end of the
+        Matches patterns like p1h↔p2h, node1↔node2, -1↔-2, c1vi↔c2vi near the end of the
         short hostname (before the first dot).
         """
         short = device_name.split(".")[0]
         suffix = device_name[len(short):]
-        m = re.search(r"(p|node|-)([12])([a-z]?)", short, re.IGNORECASE)
+        m = _ha_node_match(short)
         if not m:
             return None
         other = "2" if m.group(2) == "1" else "1"

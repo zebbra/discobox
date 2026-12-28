@@ -400,6 +400,17 @@ _DEVICE_LOCKS_GUARD = threading.Lock()
 DEVICE_LOCK_WAIT_S = 900
 
 
+# HA node indicator in a short hostname; groups: marker, node number, suffix.
+_HA_NODE_RES = (
+    re.compile(r"(?<=\d)(c)([12])([vh][ie])$", re.IGNORECASE),     # web501c1vi (c0 = VIP)
+    re.compile(r"(p|node|-)([12])([a-z]?)", re.IGNORECASE),         # x0001p1h, fw-node2, gw-1
+)
+
+
+def _ha_node_match(short: str) -> Optional[re.Match]:
+    return next((m for m in (r.search(short) for r in _HA_NODE_RES) if m), None)
+
+
 def _device_lock(device_id: int | str) -> threading.Lock:
     with _DEVICE_LOCKS_GUARD:
         return _DEVICE_LOCKS.setdefault(device_id, threading.Lock())
