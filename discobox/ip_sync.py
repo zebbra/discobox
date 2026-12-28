@@ -321,7 +321,7 @@ def _plan(nb, nd, device, rules, resolver) -> tuple[dict, dict]:
         "items": items, "not_in_netdisco": stale, "other_interfaces": other,
     }
     objects = {o.id: o for objs in existing.values() for o in objs}
-    return plan, {"target": target, "ifaces": have, "vrf_ids": vrf_ids, "objects": objects}
+    return plan, {"target": target, "members": members, "ifaces": have, "vrf_ids": vrf_ids, "objects": objects}
 
 
 def _cf_value(value):
@@ -341,6 +341,16 @@ def _create_target(nb, device, plan: dict, copy_cfs: list, source_cf, source_val
     if cfs:
         target.update({"custom_fields": cfs})
     return target
+
+
+def _join_chassis(nb, target, members: list, log) -> None:
+    """A VIP device just created joins its members' Virtual Chassis now, not on the next sync."""
+    try:
+        positions = [(m, _ha_node_info(m.name.split(".")[0])[0]) for m in members]
+        action, _ = nb.upsert_virtual_chassis(target.name, [*positions, (target, 0)])
+        log.info("  %s: VC member pos=0 (%s)", target.name, action)
+    except Exception as exc:                     # the next sync tries again
+        log.warning("  %s could not join the Virtual Chassis: %s", target.name, exc)
 
 
 def _create_ips(nb, payloads: list[dict], counts: dict, log) -> None:
@@ -372,6 +382,7 @@ def _apply(nb, device, plan: dict, ctx: dict, resolver, copy_cfs, source_cf, sou
                 target = _create_target(nb, device, plan, copy_cfs, source_cf, source_value, log)
                 # Netbox has already added the interfaces of the DeviceType's templates
                 ifaces = {i.name.lower(): i for i in nb.nb.dcim.interfaces.filter(device_id=target.id)}
+                _join_chassis(nb, target, ctx["members"], log)
             missing = [n for n in plan["target"]["interfaces_to_create"] if n.lower() not in ifaces]
             types = {i.name.lower(): getattr(getattr(i, "type", None), "value", None)
                      for i in nb.nb.dcim.interfaces.filter(device_id=device.id)} \
@@ -407,7 +418,9 @@ def _apply(nb, device, plan: dict, ctx: dict, resolver, copy_cfs, source_cf, sou
             log.error("  IP %s could not be updated: %s", item["address"], exc)
     _create_ips(nb, payloads, counts, log)
 
-    if target is not None and not getattr(target, "primary_ip4", None) and plan["target"]["primary_ip"]:
+    if target is not None and not getattr(target, "primary_ip4", None) and not plan["target"]["primary_ip"]:
+        log.info("  %s has no primary IP: %s", target.name, plan["target"]["primary_ip_note"] or "no DNS lookup")
+    elif target is not None and not getattr(target, "primary_ip4", None):
         done = refresh_primary_ip(nb, target, resolver, dry_run=False, source_cf=source_cf, source_value=source_value)
         if not done.get("applied"):
             log.warning("  %s: no primary IP set: %s", target.name, done.get("error") or done.get("action"))

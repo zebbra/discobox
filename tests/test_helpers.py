@@ -420,6 +420,10 @@ def test_ha_node_info() -> None:
     assert _ha_node_info("web501c1vi") == (1, "web501c0vi", "web501c0vi")
     assert _ha_node_info("web501c2ve") == (2, "web501c0ve", "web501c0ve")
     assert _ha_node_info("web001c1hi") == (1, "web001c0hi", "web001c0hi")
+    # "p1" in the cluster number is no node: only the c/s part counts
+    assert _ha_node_info("adcp11c1hi") == (1, "adcp11c0hi", "adcp11c0hi")
+    for other in ("adcp11c0hi", "adcp11s1vi", "adcp21c3hi", "web001s1vi"):
+        assert _ha_node_info(other) is None, other
     for other in ("web501c0vi", "web501c3vi", "web501c1", "web501c1vix", "srvc1vi"):
         assert _ha_node_info(other) is None, other
 

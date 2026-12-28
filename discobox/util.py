@@ -405,10 +405,14 @@ _HA_NODE_RES = (
     re.compile(r"(?<=\d)(c)([12])([vh][ie])$", re.IGNORECASE),     # web501c1vi (c0 = VIP)
     re.compile(r"(p|node|-)([12])([a-z]?)", re.IGNORECASE),         # x0001p1h, fw-node2, gw-1
 )
+_C_NAME_RE = re.compile(r"\d[cs]\d[vh][ie]$", re.IGNORECASE)
 
 
 def _ha_node_match(short: str) -> Optional[re.Match]:
-    return next((m for m in (r.search(short) for r in _HA_NODE_RES) if m), None)
+    c_node, generic = _HA_NODE_RES
+    if _C_NAME_RE.search(short):      # standalone (s1) or VIP (c0): a "p1" further left is no node number
+        return c_node.search(short)
+    return generic.search(short)
 
 
 def _device_lock(device_id: int | str) -> threading.Lock:

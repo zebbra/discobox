@@ -70,6 +70,10 @@ class FakeNb:
                     interfaces=ReadOnly(lambda device_id: [NS(name=n) for n in ifaces])),
             ipam=NS(prefixes=ReadOnly(by_prefix), ip_addresses=ReadOnly(by_ip)))
 
+    def upsert_virtual_chassis(self, name, members):
+        self.chassis = (name, [(d.name, pos) for d, pos in members])
+        return "updated", None
+
     def find_ha_partner(self, name):
         other = name.replace("p1h", "p2h") if "p1h" in name else name.replace("p2h", "p1h")
         return next((d for d in self.devices if d.name == other), None)
@@ -320,3 +324,21 @@ def test_created_vip_device_already_has_template_interfaces() -> None:
     assert out["written"] == {"created": 2, "updated": 0, "error": 0}
     assert [r["name"] for k, r in made if k == "iface"] == ["port2-V200"]
     assert [r["assigned_object_id"] for k, r in made if k == "ip"][0] == 77
+
+
+def test_created_vip_device_joins_the_chassis_and_no_dns_is_logged(caplog) -> None:
+    caplog.set_level(logging.INFO)
+    nb = FakeNb(devices=(D1, D2))
+    nb.cf_on = lambda name, kind: True
+    nb.nb.dcim.devices = Recorder(nb.nb.dcim.devices.filter, [], "device")
+    nb.nb.dcim.interfaces = Recorder(nb.nb.dcim.interfaces.filter, [], "iface")
+    nb.nb.ipam.ip_addresses = Recorder(nb.nb.ipam.ip_addresses.filter, [], "ip")
+    cfg = {"dry_run": False, "rules": _rules()}
+    no_dns = NS(resolve=lambda name: (None, None, "not in DNS"))
+    out = sync_ips(nb, FakeNd([_row("198.51.100.10")]), _member(), cfg, "threenode", resolver=no_dns)
+    assert nb.chassis == (D0.name, [(D1.name, 1), (D2.name, 2), (D0.name, 0)])
+    assert "has no primary IP: not in DNS" in caplog.text
+    # a chassis Netbox refuses doesn't cost the IPs
+    nb.upsert_virtual_chassis = lambda *a: (_ for _ in ()).throw(RuntimeError("refused"))
+    out = sync_ips(nb, FakeNd([_row("198.51.100.10")]), _member(), cfg, "threenode", resolver=no_dns)
+    assert out["written"] == {"created": 1, "updated": 0, "error": 0} and "could not join" in caplog.text
