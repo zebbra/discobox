@@ -305,3 +305,18 @@ def test_rare_vrf_is_named_in_the_log(caplog) -> None:
     rows = [_row(f"198.51.100.{i}") for i in range(10, 15)] + [_row("203.0.113.9")]
     sync_ips(nb, FakeNd(rows), D1, {"dry_run": True, "rules": _rules()}, "threenode")
     assert "VRF: vrf-a 5, vrf-b 1 (203.0.113.9/32)" in caplog.text
+
+
+def test_created_vip_device_already_has_template_interfaces() -> None:
+    nb, made = FakeNb(devices=(D1, D2)), []
+    nb.cf_on = lambda name, kind: True
+    nb.nb.dcim.devices = Recorder(nb.nb.dcim.devices.filter, made, "device")
+    # the created device gets id 101; only it has the template's Port1-V100
+    nb.nb.dcim.interfaces = Recorder(
+        lambda device_id: [NS(id=77, name="Port1-V100")] if device_id == 101 else [], made, "iface")
+    nb.nb.ipam.ip_addresses = Recorder(nb.nb.ipam.ip_addresses.filter, made, "ip")
+    rows = [_row("198.51.100.10"), _row("198.51.100.11", "port2-V200")]
+    out = sync_ips(nb, FakeNd(rows), _member(), {"dry_run": False, "rules": _rules()}, "threenode")
+    assert out["written"] == {"created": 2, "updated": 0, "error": 0}
+    assert [r["name"] for k, r in made if k == "iface"] == ["port2-V200"]
+    assert [r["assigned_object_id"] for k, r in made if k == "ip"][0] == 77

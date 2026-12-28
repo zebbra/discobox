@@ -370,10 +370,13 @@ def _apply(nb, device, plan: dict, ctx: dict, resolver, copy_cfs, source_cf, sou
         try:
             if target is None:
                 target = _create_target(nb, device, plan, copy_cfs, source_cf, source_value, log)
+                # Netbox has already added the interfaces of the DeviceType's templates
+                ifaces = {i.name.lower(): i for i in nb.nb.dcim.interfaces.filter(device_id=target.id)}
+            missing = [n for n in plan["target"]["interfaces_to_create"] if n.lower() not in ifaces]
             types = {i.name.lower(): getattr(getattr(i, "type", None), "value", None)
                      for i in nb.nb.dcim.interfaces.filter(device_id=device.id)} \
-                if plan["target"]["interfaces_to_create"] else {}
-            for name in plan["target"]["interfaces_to_create"]:
+                if missing else {}
+            for name in missing:
                 payload = {"device": target.id, "name": name, "type": types.get(name.lower()) or "virtual"}
                 if source_cf and nb.cf_on(source_cf, "dcim.interface"):
                     payload["custom_fields"] = {source_cf: source_value}
