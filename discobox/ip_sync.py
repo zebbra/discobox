@@ -435,13 +435,15 @@ def sync_ips(
 ) -> dict:
     """
     The ip_sync step of a device's sync: {} when no rule matches, else the
-    plan's summary and, unless this or the config is a dry run, what was
+    plan's summary and, unless it is a dry run (the rule's dry_run, else the config's), what was
     written. Never raises: the rest of the sync doesn't depend on it.
     """
     cfg = cfg or {}
-    if rule_for(device, cfg.get("rules") or []) is None:
+    rule = rule_for(device, cfg.get("rules") or [])
+    if rule is None:
         return {}
-    dry_run = dry_run or bool(cfg.get("dry_run", True))
+    own = rule.get("dry_run")
+    dry_run = dry_run or bool(cfg.get("dry_run", True) if own is None else own)
     try:
         if vip_mode != "threenode":
             # soft/hard would strip or delete the VIP device again on the next sync

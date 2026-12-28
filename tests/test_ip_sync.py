@@ -204,15 +204,17 @@ def _member():
               custom_fields={"source": "netdisco", "team": {"id": 4, "name": "web"}, "os_version": "1"})
 
 
-def _run(ips=(), devices=(D1, D2), rows=None, refuse=(), dry_run=False, vip_mode="threenode", resolver=None, **kw):
+def _run(ips=(), devices=(D1, D2), rows=None, refuse=(), dry_run=False, vip_mode="threenode", resolver=None,
+         rule=None, forced=False, **kw):
     nb, made = FakeNb(devices=devices, ips=ips), []
     nb.cf_on = lambda name, kind: True
     nb.nb.dcim.devices = Recorder(nb.nb.dcim.devices.filter, made, "device")
     nb.nb.dcim.interfaces = Recorder(nb.nb.dcim.interfaces.filter, made, "iface")
     nb.nb.ipam.ip_addresses = Recorder(nb.nb.ipam.ip_addresses.filter, made, "ip", refuse)
-    cfg = {"dry_run": dry_run, "rules": _rules(), "copy_custom_fields": ["team"]}
+    cfg = {"dry_run": dry_run, "rules": _rules(**(rule or {})), "copy_custom_fields": ["team"]}
     rows = rows or [_row("198.51.100.10", dns="app.example.net"), _row("198.51.100.11")]
-    out = sync_ips(nb, FakeNd(rows), _member(), cfg, vip_mode, resolver=resolver, source_cf="source", **kw)
+    out = sync_ips(nb, FakeNd(rows), _member(), cfg, vip_mode, resolver=resolver, dry_run=forced,
+                   source_cf="source", **kw)
     return out, made
 
 
@@ -238,6 +240,16 @@ def test_sync_dry_run_only_logs(kw, caplog) -> None:
     assert "2 IPs, 1 new, 0 exist (0 to update), 1 conflicts" in caplog.text
     assert f"would create the VIP device {D0.name}" in caplog.text
     assert "conflict 198.51.100.11/32 port1-V100: exists in another VRF: vrf-b" in caplog.text
+
+
+@pytest.mark.parametrize("general, own, forced, written", [
+    (True, None, False, False), (False, None, False, True),
+    (True, False, False, True), (False, True, False, False),
+    (True, False, True, False),                                  # a rebuild preview never writes
+])
+def test_dry_run_per_rule(general, own, forced, written) -> None:
+    out, made = _run(dry_run=general, rule={"dry_run": own}, forced=forced)
+    assert bool(made) is written and out["dry_run"] is not written
 
 
 def test_sync_updates_in_place_and_leaves_conflicts() -> None:

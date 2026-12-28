@@ -146,7 +146,7 @@ refresh_ip:                 # /refresh-ip: primary IPv4 of a Netbox device from 
 
 ip_sync:                    # interface IPs by rule, whatever sync.no_ip says; part of every
                             # sync. GET /ip-sync?device=<name> lists every address, never writes
-  dry_run: true             # only log what would change
+  dry_run: true             # only log what would change; a rule's own dry_run wins
   copy_custom_fields: []    # device custom fields a VIP device discobox creates takes over from
                             # the member, e.g. [service_team]
   rules: []                 # first match wins, e.g.

@@ -78,7 +78,7 @@ Vendor and model come from the Netbox DeviceType: a device with a placeholder ty
 
 ## IP sync rules
 
-`ip_sync.rules` pick devices whose interface IPs belong in Netbox even with `sync.no_ip: true`. They run in every sync of a matching device. With `dry_run: true` (default) the sync only logs what it would do; `GET /ip-sync?device=<name>` lists every address and never writes.
+`ip_sync.rules` pick devices whose interface IPs belong in Netbox even with `sync.no_ip: true`. They run in every sync of a matching device. With `dry_run: true` (default) the sync only logs what it would do; a rule's own `dry_run` wins, so one cluster can go live while the others still log. `GET /ip-sync?device=<name>` lists every address and never writes.
 
 ```yaml
 ip_sync:

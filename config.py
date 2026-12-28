@@ -292,11 +292,12 @@ class IpRule(_Section):
     interfaces: Annotated[str, BeforeValidator(_pattern_str)]     # regex on the Netdisco port name
     profile: Literal["threenode"]     # where the IPs belong: the HA pair's VIP device (p0h)
     vrf: Literal["prefix"] = "prefix"    # VRF of the most specific Netbox prefix
+    dry_run: Optional[bool] = None    # None = ip_sync.dry_run
     dns_name: bool = False            # PTR → dns_name, only where empty
 
 
 class IpSync(_Section):
-    dry_run: bool = True              # only log what would change
+    dry_run: bool = True              # only log what would change; a rule can set its own
     copy_custom_fields: StrList = []  # device custom fields a created VIP device takes over from the member
     rules: list[IpRule] = []          # first match wins; no match = sync.no_ip decides as before
 
