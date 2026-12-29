@@ -124,7 +124,7 @@ def _create_device_from_nd(
         # Name, not Record: an aliased type brings its own manufacturer, so
         # "Unknown" is only created if a new type actually needs it
         device_type = nb.get_or_create_device_type(
-            vendor_name or "Unknown", model, part_number=model, vendor=nd_device.get("vendor"),
+            vendor_name or "Unknown", model, part_number=model, vendor=nd_device.get("vendor"), serial=serial,
         )
     except Exception as exc:
         log.error("Auto-create %s: device type %r/%r failed: %s", ip, vendor_name, model, exc)

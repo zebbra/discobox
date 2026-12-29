@@ -57,7 +57,9 @@ types:
       ASR1001X: ASR1001-X
     fortinet:
       fgt101F: FGT_101F
-      '.105': fortimail-generic     # OID fragment: only unique within the vendor, so scoped
+      '.105':                       # OID fragment: only unique within the vendor, so scoped
+        - {serial: '/^FE200F/', type: FML-200F}     # same model string: pick by serial number
+        - {serial: '/^FE-2KET/', type: FML-2000E}
 
 library:
   roles: [wlc-ap]             # roles /types/library?role= reports by default

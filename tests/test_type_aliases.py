@@ -11,6 +11,8 @@ from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import pytest
+
 from discobox import NetboxClient
 from discobox.util import _compile_type_aliases, _split_aliases
 
@@ -243,7 +245,7 @@ def test_custom_field_alias_prefers_matching_vendor():
 def test_unquoted_yaml_float_key_ignored():
     import yaml
     compiled = _compile_type_aliases(yaml.safe_load("{.1570: X, '.1571': Y}"))
-    assert [t for _, _, t in compiled] == ["Y"]
+    assert [a.target for a in compiled] == ["Y"]
 
 
 def test_resolve_alias_with_vendor():
@@ -275,3 +277,40 @@ def test_long_module_model_found_by_its_pid():
     nb = _client([], [fex])
     assert nb.get_or_create_module_type(SimpleNamespace(id=3, name="Cisco"), FEX_MODULE) is fex
     assert nb.nb.dcim.module_types.created == []
+
+
+F200 = FakeType(id=40, model="FortiMail 200F", part_number="FML-200F", slug="fml-200f",
+                manufacturer=SimpleNamespace(id=4, name="Fortinet"), custom_fields={})
+F2000 = FakeType(id=41, model="FortiMail 2000E", part_number="FML-2000E", slug="fml-2000e",
+                 manufacturer=SimpleNamespace(id=4, name="Fortinet"), custom_fields={})
+BY_SERIAL = {"fortinet": {
+    ".105": [{"serial": "/^FE200F/", "type": "FML-200F"}, {"serial": "/^FE-2KET/", "type": "FML-2000E"}],
+    ".107.1.50001": "FWB_VM",
+}}
+
+
+def test_alias_picks_the_type_by_serial():
+    nb = _client([F200, F2000, FWB], device_type_aliases=BY_SERIAL)
+    get = nb.get_or_create_device_type
+    assert get("Fortinet", ".105", part_number=".105", serial="FE200FTEST000001") is F200
+    assert get("Unknown", ".105", vendor="fortinet", serial="fe-2ketest000001") is F2000
+    assert nb.resolve_device_type_alias(".105", vendor="fortinet", serial="FE200FTEST000001") is F200
+    assert get("Fortinet", ".107.1.50001", serial="anything") is FWB   # plain entries ignore the serial
+
+
+@pytest.mark.parametrize("serial", [None, "", "FE400FTEST000001"])
+def test_alias_without_a_fitting_serial_rule_picks_and_creates_nothing(serial, caplog):
+    aliases = {"fortinet": {**BY_SERIAL["fortinet"], "FortiMail": BY_SERIAL["fortinet"][".105"]}}
+    nb = _client([F200, F2000], device_type_aliases=aliases)
+    for model in (".105", "FortiMail"):                # also for a model that is no OID fragment
+        assert nb.get_or_create_device_type("Fortinet", model, part_number=model, serial=serial) is None
+        assert nb.resolve_device_type_alias(model, vendor="fortinet", serial=serial) is None
+    assert nb.nb.dcim.device_types.created == []
+    assert "no rule for serial" in caplog.text
+
+
+def test_incomplete_serial_rules_are_ignored(caplog):
+    rules = {"X": [{"seriel": "/^A/", "type": "FML-200F"}, "FML-200F", {"serial": "A1", "type": "FML-2000E"}]}
+    assert [a.target for a in _compile_type_aliases(rules)] == ["FML-2000E"]
+    assert caplog.text.count("needs serial and type") == 2
+    assert _compile_type_aliases(rules, serial_rules=False) == []

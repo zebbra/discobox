@@ -76,6 +76,10 @@ types:                      # DeviceType/ModuleType resolution for raw SNMP mode
       "N9KC93180YCFX3": N9K-C93180YC-FX3  # placeholder chassis (no ENTITY-MIB, e.g. NX-OS 10.4)
     fortinet:               # a bare product OID suffix is only unique per vendor
       ".107.1.50001": FWB_VM
+      # ".105":             # same model string for several types: pick by serial number;
+      #                     # no rule fits = the device keeps its type
+      #   - {serial: "/^FE200F/", type: FML-200F}
+      #   - {serial: "/^FE-2KET/", type: FML-2000E}
   # module_aliases:
   #   "/^GLC-SX-MMD?$/": GLC-SX-MM
 

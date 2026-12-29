@@ -904,7 +904,8 @@ def _sync_device(
                 return
             vendor_name = vendor_from_chassis(ch)
             mfr = nb.get_or_create_manufacturer(vendor_name) if vendor_name else manufacturer
-            device_type = nb.get_or_create_device_type(mfr, model, part_number=part_number, vendor=nd_device.get("vendor"))
+            device_type = nb.get_or_create_device_type(mfr, model, part_number=part_number, vendor=nd_device.get("vendor"),
+                                                        serial=serial or nd_device.get("serial") or nb_device.serial)
             patch = {}
             if device_type and nb_device.device_type.id != device_type.id:
                 patch["device_type"] = device_type.id
@@ -1056,6 +1057,7 @@ def _sync_device(
                     partner_model = parse_sw_model(partner_ch.get("sw_ver", "")) or partner_part_number
                     partner_dt = nb.get_or_create_device_type(
                         mfr, partner_model, part_number=partner_part_number, vendor=nd_device.get("vendor"),
+                        serial=partner_serial,
                     )
                     patch: dict = {}
                     if partner_dt and partner_dev.device_type.id != partner_dt.id:
@@ -1110,6 +1112,7 @@ def _sync_device(
                     getattr(current_dt, "part_number", None),
                     getattr(current_dt, "model", None),
                     vendor=nd_device.get("vendor"),
+                    serial=nd_device.get("serial") or nb_device.serial,
                 )
                 if aliased and aliased.id != current_dt.id:
                     nb_device.update({"device_type": aliased.id})
@@ -1171,6 +1174,7 @@ def _sync_device(
                 # a bare type here would move every AP of that model onto it.
                 device_type = nb.get_or_create_device_type(
                     mfr, model, part_number=model, vendor=nd_device.get("vendor"), create=False,
+                    serial=serial,
                 )
                 if device_type is None:
                     ap_untyped[model] = ap_untyped.get(model, 0) + 1

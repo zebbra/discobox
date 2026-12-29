@@ -82,7 +82,7 @@ class NetboxClient:
         # DeviceType ("device") / ModuleType ("module") was minted (metrics)
         self.on_type_created: Optional[Callable[[str, str, str], None]] = None
         self.device_type_aliases = _compile_type_aliases(device_type_aliases)
-        self.module_type_aliases = _compile_type_aliases(module_type_aliases)
+        self.module_type_aliases = _compile_type_aliases(module_type_aliases, serial_rules=False)
         self.create_missing_types = create_missing_types
         # object type ("dcim.devicetype") → whether type_alias_cf exists on it;
         # only cached after a successful lookup
@@ -664,6 +664,7 @@ class NetboxClient:
         aliases: list[TypeAlias],
         raws: list[Optional[str]],
         vendors: tuple[Optional[str], ...] = (),
+        serial: Optional[str] = None,
     ) -> tuple[Optional[pynetbox.core.response.Record], bool]:
         """
         Translate raw SNMP model strings to an existing DeviceType/ModuleType.
@@ -672,15 +673,21 @@ class NetboxClient:
         to one of vendors before unscoped ones), then the type_alias_cf custom
         field on the types themselves. Returns (record, matched): matched with
         record None means an alias exists but its target type doesn't: the
-        caller must not create a type from the raw string.
+        caller must not create a type from the raw string. The same goes for
+        a model that only has serial rules, none of which fits serial.
         """
         candidates = [r for r in dict.fromkeys(raws) if r]
         vendor_keys = {_norm_vendor(v) for v in vendors if v}
-        for vendor, matches, target in aliases:
+        serial = (serial or "").strip()
+        unmatched = None                    # model with serial rules, none fits
+        for vendor, matches, target, serial_matches in aliases:
             if vendor and vendor not in vendor_keys:
                 continue
             raw = next((r for r in candidates if matches(r)), None)
             if raw is None:
+                continue
+            if serial_matches and not (serial and serial_matches(serial)):
+                unmatched = raw
                 continue
             found = self._find_type_by_ref(endpoint, target)
             if found:
@@ -707,14 +714,17 @@ class NetboxClient:
                     )
                     logger.debug("  Type alias %r → %r (custom field %s)", raw, getattr(hit, "model", hit), cf)
                     return hit, True
+        if unmatched:
+            logger.warning("  Type alias %r: no rule for serial %r, no type picked", unmatched, serial)
+            return None, True
         return None, False
 
     def resolve_device_type_alias(
-        self, *raws: Optional[str], vendor: Optional[str] = None,
+        self, *raws: Optional[str], vendor: Optional[str] = None, serial: Optional[str] = None,
     ) -> Optional[pynetbox.core.response.Record]:
         """DeviceType a type alias maps any of raws to, or None: never falls back or creates."""
         found, _ = self._lookup_type_alias(
-            self.nb.dcim.device_types, "dcim.devicetype", self.device_type_aliases, list(raws), (vendor,),
+            self.nb.dcim.device_types, "dcim.devicetype", self.device_type_aliases, list(raws), (vendor,), serial,
         )
         return found
 
@@ -725,6 +735,7 @@ class NetboxClient:
         part_number: Optional[str] = None,
         vendor: Optional[str] = None,
         create: bool = True,
+        serial: Optional[str] = None,
     ) -> Optional[pynetbox.core.response.Record]:
         """
         Return an existing DeviceType or create one under manufacturer.
@@ -743,7 +754,8 @@ class NetboxClient:
 
         manufacturer may be a name, resolved (and created) only when needed.
         vendor (Netdisco's device vendor) selects vendor-scoped aliases, as
-        does the manufacturer name. Returns None when nothing matches and
+        does the manufacturer name; serial selects among an alias's serial
+        rules. Returns None when nothing matches and
         create_missing_types is off (or create=False: a lookup that must never
         mint a type), when an alias points at a type that doesn't exist, or
         when only OID fragments are known.
@@ -751,7 +763,7 @@ class NetboxClient:
         mfr_name = manufacturer if isinstance(manufacturer, str) else getattr(manufacturer, "name", None)
         found, matched = self._lookup_type_alias(
             self.nb.dcim.device_types, "dcim.devicetype", self.device_type_aliases,
-            [part_number, model], (vendor, mfr_name),
+            [part_number, model], (vendor, mfr_name), serial,
         )
         if matched:
             return found

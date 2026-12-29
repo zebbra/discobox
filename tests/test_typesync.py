@@ -362,8 +362,9 @@ def test_rename_left_alone_or_skipped(tmp_path: Path, kw: dict, why) -> None:
 
 
 def test_rename_skipped_while_a_config_alias_targets_the_old_name(tmp_path: Path) -> None:
+    from discobox.util import TypeAlias
     from typesync import sync_types
     nb, dt, lib = _fake_fac(tmp_path)
-    nb.device_type_aliases = [(None, lambda s: True, "fac3kf")]
+    nb.device_type_aliases = [TypeAlias(None, lambda s: True, "fac3kf")]
     item = sync_types(nb, lib, {}, [], ["fac3kf"], source_cf="source")["types"][0]
     assert "types.device_aliases" in item["rename_skipped"]

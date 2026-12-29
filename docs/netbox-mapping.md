@@ -119,7 +119,14 @@ types:
       "N9KC93180YCFX3": N9K-C93180YC-FX3   # Netdisco placeholder chassis (no ENTITY-MIB data)
     fortinet:
       ".107.1.50001": FWB_VM
+      ".105":                     # one model string for several types: pick by serial number
+        - {serial: "/^FE200F/", type: FML-200F}
+        - {serial: "/^FE-2KET/", type: FML-2000E}
 ```
+
+A list picks the type by model **and** serial number (`device_aliases` only). `serial` is written like a
+key, exact or `/regex/`, and the first matching rule wins. If no rule fits or the serial is unknown,
+discobox logs it, keeps the device's current type and creates none (auto-create skips the device).
 
 Models that are just OID fragments (`enterprises.2440`, `.1570`, `.107.1.50001`) are never trusted.
 They resolve only through an alias, and are never matched or created as a type themselves. Such a

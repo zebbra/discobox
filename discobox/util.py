@@ -6,7 +6,7 @@ import random
 import re
 import threading
 import time
-from typing import Callable, Optional
+from typing import Callable, NamedTuple, Optional
 
 import pynetbox
 import requests
@@ -171,18 +171,25 @@ def _norm_vendor(value: Optional[str]) -> str:
     return re.sub(r"[^a-z0-9]", "", (value or "").lower())
 
 
-TypeAlias = tuple[Optional[str], Callable[[str], bool], str]   # (vendor key or None, matcher, target)
+class TypeAlias(NamedTuple):
+    vendor: Optional[str]                            # vendor key, None = any vendor
+    matches: Callable[[str], bool]                   # raw model
+    target: str
+    serial: Optional[Callable[[str], bool]] = None   # serial number too, None = any
 
 
-def _compile_type_aliases(aliases: Optional[dict]) -> list[TypeAlias]:
+def _compile_type_aliases(aliases: Optional[dict], serial_rules: bool = True) -> list[TypeAlias]:
     """
-    Config alias map → [(vendor, matcher, target)], vendor-scoped entries first.
+    Config alias map → [TypeAlias], vendor-scoped entries first.
 
     Keys match a raw SNMP model exactly (case-insensitive), or as a regex when
     written /like this/. Targets name a Netbox part_number, model or slug.
     A mapping as value scopes its entries to that vendor (Netdisco vendor or
     Netbox manufacturer name): OID fragments like ".1570" are only unique
     within one vendor's enterprise tree.
+    A list as value picks the target by serial number, first match wins:
+    [{serial: /^AB1/, type: X}, ...], serial written like a key.
+    serial_rules=False (module aliases) ignores such lists.
     """
     def _matcher(key: str) -> Callable[[str], bool]:
         if len(key) > 2 and key.startswith("/") and key.endswith("/"):
@@ -198,9 +205,22 @@ def _compile_type_aliases(aliases: Optional[dict]) -> list[TypeAlias]:
             # unquoted YAML like `.1570: X` loads as the float 0.157
             logger.warning("Type alias key %r is not a string (quote it in YAML): ignored", key)
             return
-        key, target = key.strip(), str(target or "").strip()
+        key, out = key.strip(), scoped if vendor else unscoped
+        if isinstance(target, list):
+            if not serial_rules:
+                logger.warning("Type alias %r: serial rules only work in device_aliases: ignored", key)
+                return
+            for rule in target:
+                serial, wanted = (str(rule.get(f) or "").strip() for f in ("serial", "type")) \
+                    if isinstance(rule, dict) else ("", "")
+                if not (key and serial and wanted):
+                    logger.warning("Type alias %r: rule %r needs serial and type: ignored", key, rule)
+                    continue
+                out.append(TypeAlias(vendor, _matcher(key), wanted, _matcher(serial)))
+            return
+        target = str(target or "").strip()
         if key and target:
-            (scoped if vendor else unscoped).append((vendor, _matcher(key), target))
+            out.append(TypeAlias(vendor, _matcher(key), target))
 
     for key, value in (aliases or {}).items():
         if isinstance(value, dict):

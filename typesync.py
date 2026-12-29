@@ -335,9 +335,9 @@ def plan_rename(
     if aliases and not nb.type_alias_field("dcim.devicetype"):
         return {"rename_skipped": "no alias custom field (types.alias_cf) on DeviceType to keep the raw name"}
     old_refs = {t.get(f) for f in rename}
-    for _, _, target in getattr(nb, "device_type_aliases", None) or ():
-        if target in old_refs:
-            return {"rename_skipped": f"types.device_aliases points at {target!r}: update the alias first"}
+    for alias in getattr(nb, "device_type_aliases", None) or ():
+        if alias.target in old_refs:
+            return {"rename_skipped": f"types.device_aliases points at {alias.target!r}: update the alias first"}
     mfr_id = getattr(getattr(dt, "manufacturer", None), "id", None)
     for field, value in rename.items():
         # model and slug are unique per manufacturer; a part_number anywhere
