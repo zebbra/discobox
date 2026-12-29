@@ -21,13 +21,13 @@ RUN pip install --no-cache-dir -r requirements.txt
 # TEMPORARY: the maintainer's fork, branch "prerelease" = upstream master plus our
 # pending PRs (#4637-#4644, #4714, #4999 merged; pending: netbox-community/devicetype-library#4716
 # N9K-C92348GC-FX3, FAZ-2000E, FAZ-200F, #5218 FML-200F, FML-2000E,
-# #5219 FSA-500F, FSA-1000F).
+# #5219 FSA-500F, FSA-1000F, #5220 FAD-2000F).
 # Pin its head SHA, not the branch name: an unchanged build arg would keep the
 # cached layer forever. The branch gets rebuilt when upstream merges, so bump
 # to the new head deliberately. Back to upstream once everything is merged:
 # ARG DEVICETYPE_LIBRARY_REPO=netbox-community/devicetype-library
 ARG DEVICETYPE_LIBRARY_REPO=Bierchermuesli/devicetype-library
-ARG DEVICETYPE_LIBRARY_REF=65fa461dab716b924f43313921da2d4538f09c60
+ARG DEVICETYPE_LIBRARY_REF=d480d16051179f6d1d3bf422a168b4388a2e8b9b
 ARG DEVICETYPE_LIBRARY_VENDORS=Cisco,Fortinet
 RUN python - <<'PY'
 import os, tarfile, urllib.request
