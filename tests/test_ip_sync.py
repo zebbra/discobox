@@ -342,3 +342,26 @@ def test_created_vip_device_joins_the_chassis_and_no_dns_is_logged(caplog) -> No
     nb.upsert_virtual_chassis = lambda *a: (_ for _ in ()).throw(RuntimeError("refused"))
     out = sync_ips(nb, FakeNd([_row("198.51.100.10")]), _member(), cfg, "threenode", resolver=no_dns)
     assert out["written"] == {"created": 1, "updated": 0, "error": 0} and "could not join" in caplog.text
+
+
+ALONE = {"match": {"name": r"mail01\..*"}, "interfaces": ".*", "profile": "standalone"}
+D9 = _dev(9, "mail01.example.net", P1)
+
+
+def test_standalone_plans_on_the_device_itself() -> None:
+    rows = [_row("198.51.100.10", dns="mx.example.net"), _row(P1, "port1"), _row("127.0.0.1", "lo"),
+            _row("198.51.100.11"), _row("198.51.100.12")]
+    nb = FakeNb(devices=(D9,), ifaces=["port1-V100"],
+                ips=[_ip(5, "198.51.100.11/32", dev=D9, iface="port1-V100"), _ip(6, "198.51.100.12/32", dev=D1, iface="x")])
+    plan = plan_ips(nb, FakeNd(rows), D9, _rules(**ALONE))
+    assert [i["status"] for i in plan["items"]] == ["new", "exists", "conflict"]
+    assert plan["target"]["device"] == D9.name and plan["target"]["exists"] and plan["complete"]
+    assert plan["target"]["interfaces_to_create"] == [] and plan["warnings"] == []
+
+
+@pytest.mark.parametrize("vip_mode", ["off", "threenode"])
+def test_standalone_writes_without_vip_role_or_vip_mode(vip_mode) -> None:
+    out, made = _run(rule={"profile": "standalone"}, vip_mode=vip_mode)
+    assert out["written"] == {"created": 2, "updated": 0, "error": 0}
+    assert [k for k, _ in made] == ["iface", "ip", "ip"] and made[0][1]["device"] == 1
+    assert all("role" not in r for k, r in made if k == "ip")

@@ -302,7 +302,8 @@ class IpRule(_Section):
                                       # dotted Netbox device path → regex (fullmatch, case-insensitive)
     interfaces: Annotated[str, BeforeValidator(_pattern_str)] = ".*"   # regex on the Netdisco port name
     ignore: Annotated[list[str], BeforeValidator(_networks)] = []      # networks whose addresses are left out
-    profile: Literal["threenode"]     # where the IPs belong: the HA pair's VIP device (p0h)
+    # where the IPs belong: the HA pair's VIP device (p0h), or the device itself
+    profile: Literal["threenode", "standalone"]
     vrf: Literal["prefix"] = "prefix"    # VRF of the most specific Netbox prefix
     dry_run: Optional[bool] = None    # None = ip_sync.dry_run
     dns_name: bool = False            # PTR → dns_name, only where empty

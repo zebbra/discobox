@@ -159,6 +159,7 @@ ip_sync:                    # interface IPs by rule, whatever sync.no_ip says; p
   #     interfaces: 'port1-V100|port2-V200'  # regex on the port name; default: every port
   #     ignore: [240.0.0.0/4]   # addresses in these networks are left out
   #     profile: threenode  # floating IPs go on the same-named interface of the VIP device (p0h)
+  #                         # or standalone: on the device's own interfaces
   #     vrf: prefix         # VRF of the most specific Netbox prefix; none or ambiguous = conflict
   #     dns_name: true      # PTR (from Netdisco) → dns_name, only where empty
 

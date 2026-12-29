@@ -7,6 +7,9 @@ Profile threenode: the floating IPs of an HA pair belong on the same-named
 interface of the cluster's VIP device (x0001p1h/x0001p2h → x0001p0h). Both
 members report them, so the plan is per cluster, whichever member is asked for.
 A missing VIP device is created from the member's role, site, tenant and type.
+
+Profile standalone: the IPs belong on the device's own interfaces. Its primary
+IP is left to the management IP step.
 """
 from __future__ import annotations
 
@@ -222,6 +225,11 @@ def _vip_device(nb: NetboxClient, member_name: str):
     return info[2] + domain, None
 
 
+def _target(nb: NetboxClient, device, rule: dict):
+    """(name, Netbox device or None) the rule's IPs belong on."""
+    return (device.name, device) if rule["profile"] == "standalone" else _vip_device(nb, device.name)
+
+
 def plan_ips(nb: NetboxClient, nd: NetdiscoClient, device, rules: list[dict],
              resolver: Optional[Resolver] = None) -> dict:
     """What syncing the interface IPs of device's cluster by its ip_sync rule would do. Writes nothing."""
@@ -234,9 +242,10 @@ def _plan(nb, nd, device, rules, resolver) -> tuple[dict, dict]:
     if rule is None:
         raise IpSyncError(f"{device.name}: no ip_sync rule matches")
     warnings: list[str] = []
-    target_name, target = _vip_device(nb, device.name)
-    partner = nb.find_ha_partner(device.name)
-    if partner is None:
+    pair = rule["profile"] == "threenode"
+    target_name, target = _target(nb, device, rule)
+    partner = nb.find_ha_partner(device.name) if pair else None
+    if pair and partner is None:
         warnings.append(f"no HA partner of {device.name} in Netbox")
     members = sorted([m for m in (device, partner) if m is not None], key=lambda m: m.name)
 
@@ -317,7 +326,7 @@ def _plan(nb, nd, device, rules, resolver) -> tuple[dict, dict]:
         "dry_run": True, "device": device.name, "rule": rule.get("name") or None, "profile": rule["profile"],
         "target": {"device": target_name, "exists": target is not None, "interfaces_to_create": missing_ifaces,
                    "primary_ip": primary, "primary_ip_note": primary_note},
-        "complete": len(read) == len(members) == 2, "members": member_report, "summary": summary, "warnings": warnings,
+        "complete": len(read) == len(members) == (2 if pair else 1), "members": member_report, "summary": summary, "warnings": warnings,
         "items": items, "not_in_netdisco": stale, "other_interfaces": other,
     }
     objects = {o.id: o for objs in existing.values() for o in objs}
@@ -399,13 +408,14 @@ def _apply(nb, device, plan: dict, ctx: dict, resolver, copy_cfs, source_cf, sou
             return counts
 
     own = {"custom_fields": {source_cf: source_value}} if source_cf and nb.cf_on(source_cf, "ipam.ipaddress") else {}
+    role = {"role": "vip"} if plan["profile"] == "threenode" else {}
     payloads = []
     for item in todo:
         assigned = {"assigned_object_type": "dcim.interface",
                     "assigned_object_id": ifaces[item["interface"].lower()].id}
         if item["status"] == "new":
             payloads.append({"address": item["address"], "vrf": ctx["vrf_ids"][item["address"]], "status": "active",
-                             "role": "vip", "dns_name": item["dns_name"] or "", **assigned, **own})
+                             "dns_name": item["dns_name"] or "", **role, **assigned, **own})
             continue
         patch = dict(assigned) if "interface" in item["changes"] else {}
         if "dns_name" in item["changes"]:
@@ -480,12 +490,12 @@ def sync_ips(
     own = rule.get("dry_run")
     dry_run = dry_run or bool(cfg.get("dry_run", True) if own is None else own)
     try:
-        if vip_mode != "threenode":
+        if rule["profile"] == "threenode" and vip_mode != "threenode":
             # soft/hard would strip or delete the VIP device again on the next sync
             log.warning("IP sync: profile threenode needs sync.vip_mode threenode for this vendor (is %r)", vip_mode)
             dry_run = True
         # the members sync side by side and share the VIP device
-        with _device_lock(f"ip_sync:{_vip_device(nb, device.name)[0].lower()}"):
+        with _device_lock(f"ip_sync:{_target(nb, device, rule)[0].lower()}"):
             plan, ctx = _plan(nb, nd, device, cfg["rules"], resolver)
             _log_plan(plan, dry_run, log)
             out = {"dry_run": dry_run, "summary": plan["summary"]}
