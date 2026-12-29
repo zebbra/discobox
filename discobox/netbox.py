@@ -767,7 +767,7 @@ class NetboxClient:
         )
         if matched:
             return found
-        raw_model = model
+        raw_model, raw_part = model, part_number
         if is_oid_model(part_number):
             part_number = None
         if is_oid_model(model):
@@ -795,10 +795,19 @@ class NetboxClient:
             results = list(self.nb.dcim.device_types.filter(manufacturer_id=manufacturer.id, slug=slug))
             existing = next((r for r in results if getattr(r, "slug", None) == slug), None)
         if existing:
-            if not getattr(existing, "part_number", None):
+            have = getattr(existing, "part_number", None)
+            if not have:
                 pn = part_number_for(part_number or model)
                 if pn:
                     existing.update({"part_number": pn})
+            elif raw_part and _norm_vendor(raw_part) != _norm_vendor(model) \
+                    and _norm_vendor(part_number_for(raw_part)) != _norm_vendor(have):
+                # A generic name (sw_ver "FortiSandbox v4...") fits several
+                # models. Only logged so far, the type is still used.
+                logger.warning(
+                    "  DeviceType by name only: %r reports part number %r, type %r has %r (serial %r)",
+                    model, raw_part, getattr(existing, "model", None), have, serial or "",
+                )
             return existing
         if not create:
             logger.debug("  DeviceType %s / %s not in Netbox: lookup only, not created", manufacturer.name, model)

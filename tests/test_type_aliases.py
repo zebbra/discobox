@@ -314,3 +314,20 @@ def test_incomplete_serial_rules_are_ignored(caplog):
     assert [a.target for a in _compile_type_aliases(rules)] == ["FML-2000E"]
     assert caplog.text.count("needs serial and type") == 2
     assert _compile_type_aliases(rules, serial_rules=False) == []
+
+
+@pytest.mark.parametrize("model, part_number, logged", [
+    ("FortiSandbox", "FSA 1000F", True),        # other hardware, same generic name
+    ("FortiSandbox", ".118.1.99999", True),     # hardware unknown, only the name fits
+    ("FortiSandbox", "FSA-500F", False),        # same part number, written differently
+    ("FortiSandbox", "FortiSandbox", False),    # the chassis model itself is the type's name
+    ("FortiSandbox", None, False),
+])
+def test_type_found_by_name_only_is_logged_and_still_used(model, part_number, logged, caplog):
+    fsa = FakeType(id=50, model="FortiSandbox", part_number="FSA 500F", slug="fortisandbox",
+                   manufacturer=SimpleNamespace(id=4, name="Fortinet"), custom_fields={})
+    nb = _client([fsa])
+    mfr = SimpleNamespace(id=4, name="Fortinet")
+    assert nb.get_or_create_device_type(mfr, model, part_number=part_number, serial="S1") is fsa
+    assert ("DeviceType by name only" in caplog.text) is logged
+    assert fsa.part_number == "FSA 500F" and nb.nb.dcim.device_types.created == []

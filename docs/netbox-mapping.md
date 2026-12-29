@@ -142,6 +142,10 @@ can then be deleted. With
 `types.create_missing: false`, discobox never creates types. An unmatched model is logged and the device
 keeps its current type (auto-create skips the device instead).
 
+If no type has the reported part number, one with the same model name or slug is used. A generic name
+(`FortiSandbox`) can fit different hardware: when the part numbers differ by more than case and
+punctuation, discobox logs `DeviceType by name only: …` and still uses the type.
+
 ### Written by discobox on Interfaces (Netdisco → Netbox)
 
 CDP/LLDP neighbor data from Netdisco, written on every interface sync. Names configurable in `custom_fields`; null disables one.
